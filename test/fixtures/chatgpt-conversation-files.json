@@ -1,0 +1,28 @@
+{
+  "items": [
+    {
+      "file_id": "file-00000000000000000000000000000001",
+      "file_name": "generated-image.png",
+      "mime_type": "image/png",
+      "file_extension": "png",
+      "file_size_bytes": 930570,
+      "library_file_category": "image",
+      "library_artifact_type": "image",
+      "content_backing_kind": "sediment",
+      "state": "ready",
+      "expires_at": null
+    },
+    {
+      "file_id": "file-00000000000000000000000000000002",
+      "file_name": "notes.txt",
+      "mime_type": "text/plain",
+      "file_extension": "txt",
+      "file_size_bytes": 128,
+      "library_file_category": "file",
+      "library_artifact_type": "file",
+      "content_backing_kind": "sediment",
+      "state": "ready",
+      "expires_at": null
+    }
+  ]
+}

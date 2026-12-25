@@ -1,0 +1,19 @@
+event: delta_encoding
+data: "v1"
+
+event: delta
+data: {"p":"","o":"add","v":{"message":{"id":"00000000-0000-4000-8000-0000000000f2","author":{"role":"system","name":null,"metadata":{}},"create_time":null,"update_time":null,"content":{"content_type":"text","parts":[""]},"status":"finished_successfully","end_turn":true,"weight":0.0,"metadata":{"model_switcher_deny":[],"is_visually_hidden_from_conversation":true},"recipient":"all","channel":null},"conversation_id":"00000000-0000-4000-8000-0000000000f1","error":null,"error_code":null},"c":0}
+
+event: delta
+data: {"v":{"message":{"id":"00000000-0000-4000-8000-0000000000f3","author":{"role":"user","name":null,"metadata":{}},"create_time":1787382286.473,"update_time":null,"content":{"content_type":"text","parts":["@Create image a small red origami crane on a plain white background"]},"status":"finished_successfully","end_turn":null,"weight":1.0,"metadata":{"system_hints":["picture_v2"],"serialization_metadata":{"custom_symbol_offsets":null},"request_id":"00000000-0000-4000-8000-0000000000f4","message_source":null,"timestamp_":"absolute"},"recipient":"all","channel":null},"conversation_id":"00000000-0000-4000-8000-0000000000f1","error":null,"error_code":null},"c":1}
+
+event: delta
+data: {"v":{"message":{"id":"00000000-0000-4000-8000-0000000000f5","author":{"role":"tool","name":"image_gen.create","metadata":{}},"create_time":1787382289.118,"update_time":null,"content":{"content_type":"multimodal_text","parts":[]},"status":"in_progress","end_turn":null,"weight":1.0,"metadata":{"message_type":null,"model_slug":"gpt-5-6-thinking","default_model_slug":"gpt-5-6-thinking","system_hints":["picture_v2"],"parent_id":"00000000-0000-4000-8000-0000000000f3","request_id":"00000000-0000-4000-8000-0000000000f4","server_ste_metadata":{"turn_use_case":"image gen","resume_with_websockets":true,"permissions":[{"type":"notification","notification_channel_id":"image_gen","notification_channel_name":"ImageGen"}]}},"recipient":"all","channel":null},"conversation_id":"00000000-0000-4000-8000-0000000000f1","error":null,"error_code":null},"c":2}
+
+event: delta
+data: {"type":"message_stream_complete","conversation_id":"00000000-0000-4000-8000-0000000000f1"}
+
+event: delta
+data: {"type":"conversation_detail_metadata","banner_info":null,"blocked_features":[],"model_limits":[],"limits_progress":null,"default_model_slug":"gpt-5-6-thinking","conversation_id":"00000000-0000-4000-8000-0000000000f1"}
+
+data: [DONE]

@@ -1,0 +1,61 @@
+{
+  "turn_attribution": { "turn_trigger": "composer" },
+  "action": "next",
+  "model": "gpt-6-thinking",
+  "parent_message_id": "client-created-root",
+  "timezone": "UTC",
+  "timezone_offset_min": 0,
+  "is_do_not_remember": false,
+  "client_contextual_info": {
+    "app_name": "chatgpt.com",
+    "app_surface": "codex_browser",
+    "has_web_push_capabilities": true,
+    "web_push_notification_permission": "default"
+  },
+  "local_function_names": ["local.continue_in_work"],
+  "messages": [
+    {
+      "author": { "metadata": {}, "name": null, "role": "user" },
+      "channel": null,
+      "content": {
+        "content_type": "text",
+        "parts": ["Using the two attached files, what is the project codename and its launch year? One line."]
+      },
+      "create_time": 1794595390.802,
+      "end_turn": null,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "metadata": {
+        "automation_creation_attribution": {
+          "origin": "conversation",
+          "flow_id": "00000000-0000-4000-8000-000000000001"
+        },
+        "file_upload_slot_prefetch_attribution": { "actual_path": "mixed", "reason": "mixed" },
+        "attachments": [
+          {
+            "id": "file_00000000000000000000000000000001",
+            "library_file_id": "libfile_00000000000000000000000000000001",
+            "mime_type": "text/markdown",
+            "name": "alpha(5).md",
+            "size": 30,
+            "source": "local"
+          },
+          {
+            "id": "file_00000000000000000000000000000002",
+            "library_file_id": "libfile_00000000000000000000000000000002",
+            "mime_type": "text/csv",
+            "name": "beta(5).csv",
+            "size": 33,
+            "source": "local"
+          }
+        ]
+      },
+      "recipient": "all",
+      "status": "finished_successfully",
+      "update_time": null,
+      "weight": 1
+    }
+  ],
+  "supported_encodings": ["v1"],
+  "genui_state_snapshots": [],
+  "client_prepare_state": "success"
+}
