@@ -35,7 +35,7 @@ pack() {
   mkdir -p "$out"
   out=$(cd "$out" && pwd)
   [[ ! -e $out/$archive ]] || fail "$out/$archive exists already"
-  (cd "$root" && npm pack --silent --ignore-scripts --pack-destination "$out" >/dev/null)
+  (cd "$root" && npm pack --loglevel=error --ignore-scripts --pack-destination "$out" >/dev/null)
   (cd "$out" && shasum -a 256 "$archive" >"$archive.sha256")
 }
 
@@ -49,7 +49,7 @@ verify() {
   prefix=$(mktemp -d)
   # shellcheck disable=SC2064 # The path is known now, and the variable is gone when the trap runs.
   trap "rm -rf '$prefix'" EXIT
-  npm install --global --silent --no-audit --no-fund --prefix "$prefix" "$out/$archive"
+  npm install --global --loglevel=error --no-audit --no-fund --prefix "$prefix" "$out/$archive" >/dev/null
   printed=$("$prefix/bin/$name" --version)
   [[ $printed == "$version" ]] || fail "the installed command prints version $printed, not $version"
   "$prefix/bin/$name" --help >/dev/null
