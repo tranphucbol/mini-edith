@@ -8,7 +8,8 @@ Subcommands (each resumable; outputs land in one work directory):
   run        all three in order
 
 Each turn is submitted as a job whose id is kept in manifest.json until its answer is saved, so a rerun
-after an interruption reads that job rather than sending the part again.
+after an interruption reads that job rather than sending the part again. A turn that may have been sent without
+its answer arriving is never sent again unless --resend asks for it.
 
 Set MINI_EDITH to override the command, e.g. MINI_EDITH="node /path/to/dist/mini-edith.js".
 """
@@ -32,7 +33,6 @@ SAFE_FILE_BYTES = 19 * 1024 * 1024
 AUDIO_ARGS = ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "aac", "-b:a", "48k"]
 PCM_RATE = 8000
 LOW_WORDS_PER_MINUTE = 60
-REFUSAL_WORDS_PER_MINUTE = 10
 TRANSCRIBE_ATTEMPTS = 3
 CHATGPT_MAX_FILE_BYTES = 20 * 1024 * 1024
 JOB_WAIT_SECONDS = 60
@@ -84,7 +84,11 @@ def plain_markdown(answer: str) -> str:
 
 
 class PipelineError(Exception):
-    pass
+    """`sent` is False when mini-edith said that nothing was sent, True when the prompt may be out, else None."""
+
+    def __init__(self, message: str, sent: bool | None = None) -> None:
+        super().__init__(message)
+        self.sent = sent
 
 
 def log(message: str) -> None:
@@ -102,29 +106,60 @@ def mini_edith_json(args: list[str]) -> object:
 
 def parsed_reply(args: list[str], proc: subprocess.CompletedProcess) -> object:
     if proc.returncode != 0:
-        detail = (proc.stderr.strip() or proc.stdout.strip()).splitlines()
-        raise PipelineError(detail[-1] if detail else f"{' '.join(args[:2])} exited {proc.returncode}")
+        said = proc.stderr.strip() or proc.stdout.strip()
+        # A job that is gone from the daemon's records may have sent its prompt before.
+        sent = True if re.search(r"may have been sent|^No \w+ job ", said, re.M) else False if "Nothing was sent" in said else None
+        detail = said.splitlines()
+        raise PipelineError(detail[-1] if detail else f"{' '.join(args[:2])} exited {proc.returncode}", sent if said else True)
     try:
         return json.loads(proc.stdout)
     except json.JSONDecodeError as error:
-        raise PipelineError(f"mini-edith {' '.join(args[:2])} printed no JSON: {proc.stdout[:200]}") from error
+        raise PipelineError(f"mini-edith {' '.join(args[:2])} printed no JSON: {proc.stdout[:200]}", True) from error
 
 
-def run_job(area: str, command: list[str], record: dict, save, budget_seconds: float) -> dict:
+def run_job(area: str, command: list[str], record: dict, save, budget_seconds: float, resend: bool, name: str, answer: str) -> dict:
     """Submits `command` as a job, or resumes the one `record` names, and waits for its answer.
 
     The job id is saved in `record` before the wait, so an interrupted run resumes the same turn. It is
-    dropped once the job has answered or failed, so a retry submits a new one, and kept when the wait
-    runs out, so a rerun keeps waiting for the turn already running.
+    dropped once the job has failed or its answer is saved, and kept when the wait runs out, so a rerun keeps
+    waiting for the turn already running. `maybeSent` is set while a prompt may be out with no job to read it by, and
+    then nothing is submitted without `resend`. `name` and `answer` say what was sent and where its answer goes.
     """
+
+    def settle(sent: bool | None) -> None:
+        record.pop("job", None)
+        record.pop("maybeSent", None)
+        if sent:
+            record["maybeSent"] = True
+        save()
+
+    def stopped(error: PipelineError) -> PipelineError:
+        if error.sent is False:
+            return error
+        if error.sent is None:
+            return PipelineError(f"{name} failed: {error} Remove the cause, then run the command again without --force.")
+        return PipelineError(
+            f"{name} may already have been sent to {area}, so it is not sent again: {error} "
+            f"Look for its answer with: mini-edith {area} list. If it is there, save it as {answer}; if not, add --resend. "
+            "Then run the command again without --force.",
+            True,
+        )
+
     job = record.get("job")
     if job:
         log(f"  resuming {area} job {job}")
     else:
-        submitted = first_row(mini_edith_json(command + ["--async"]))
-        job = submitted.get("job")
-        if not job:
-            raise PipelineError(f"mini-edith {area} prompt --async printed no job id")
+        if record.get("maybeSent") and not resend:
+            raise stopped(PipelineError("an earlier run ended without its answer.", True))
+        settle(True)
+        try:
+            job = first_row(mini_edith_json(command + ["--async"])).get("job")
+            if not job:
+                raise PipelineError(f"mini-edith {area} prompt --async printed no job id.", True)
+        except PipelineError as error:
+            settle(error.sent)
+            raise stopped(error) from error
+        record.pop("maybeSent")
         record["job"] = job
         save()
     deadline = time.monotonic() + budget_seconds
@@ -136,9 +171,16 @@ def run_job(area: str, command: list[str], record: dict, save, budget_seconds: f
         if time.monotonic() >= deadline:
             raise PipelineError(f"{area} job {job} is still running after {budget_seconds:.0f}s; rerun to keep waiting")
         log(f"  {area} job {job} still running ...")
+    try:
+        reply = first_row(parsed_reply(args, proc))
+        if not str(reply.get("response") or reply.get("answer") or "").strip():
+            raise PipelineError(f"{area} returned an empty answer.", True)
+    except PipelineError as error:
+        settle(error.sent)
+        raise stopped(error) from error
+    # Saved by the caller, together with the answer.
     record.pop("job", None)
-    save()
-    return first_row(parsed_reply(args, proc))
+    return reply
 
 
 def first_row(value: object) -> dict:
@@ -293,6 +335,7 @@ def transcribe(args: argparse.Namespace, work: Path) -> Path:
         out_md = work / f"parts/part-{index:02d}.md"
         if out_md.exists() and not args.force:
             log(f"Part {index}/{total} already transcribed")
+            part.pop("maybeSent", None)
             continue
         if index == 1:
             prompt = TRANSCRIBE_FIRST + (f" This is part 1 of {total} of a longer recording." if total > 1 else "")
@@ -310,28 +353,24 @@ def transcribe(args: argparse.Namespace, work: Path) -> Path:
         if args.model:
             command += ["--model", args.model]
         minutes = (part["end"] - part["start"]) / 60
-        reply, text, rate = None, "", 0.0
         for attempt in range(1, TRANSCRIBE_ATTEMPTS + 1):
-            last = attempt == TRANSCRIBE_ATTEMPTS
             started = time.monotonic()
             log(f"Transcribing part {index}/{total} ({clock(part['end'] - part['start'])}) with Gemini, attempt {attempt} ...")
             try:
-                reply = run_job("gemini", command, part, lambda: save_manifest(work, manifest), args.timeout + JOB_GRACE_SECONDS)
+                reply = run_job(
+                    "gemini", command, part, lambda: save_manifest(work, manifest), args.timeout + JOB_GRACE_SECONDS,
+                    args.resend, f"part {index} ({part['file']})", f"parts/{out_md.name}",
+                )
+                break
             except PipelineError as error:
-                log(f"  failed after {time.monotonic() - started:.0f}s: {error}")
-                if last:
+                log(f"  failed after {time.monotonic() - started:.0f}s")
+                if error.sent is not False:
+                    raise
+                if attempt == TRANSCRIBE_ATTEMPTS:
                     raise PipelineError(f"part {index} failed {attempt} times; rerun transcribe to resume: {error}") from error
-                continue
-            text = str(reply.get("response", "")).strip()
-            rate = words(text) / minutes if minutes else 0
-            # Gemini sometimes refuses a valid file ("appears to contain corrupted data") or answers
-            # with a sentence; a reply far below speech rate is treated as a failed attempt.
-            if minutes >= 2 and rate < REFUSAL_WORDS_PER_MINUTE and not last:
-                log(f"  only {words(text)} words for {minutes:.0f} min, retrying: {text[:160]}")
-                continue
-            break
-        if not text:
-            raise PipelineError(f"Gemini returned an empty transcript for part {index}")
+                log(f"  {error}")
+        text = str(reply["response"]).strip()
+        rate = words(text) / minutes if minutes else 0
         part.update(
             conversation=reply.get("conversation"),
             model=reply.get("model"),
@@ -340,7 +379,7 @@ def transcribe(args: argparse.Namespace, work: Path) -> Path:
             wordsPerMinute=round(rate),
         )
         if rate < LOW_WORDS_PER_MINUTE:
-            log(f"  warning: only {rate:.0f} words/min; the transcript of part {index} may be cut short or summarized")
+            log(f"  warning: only {rate:.0f} words/min; the transcript of part {index} may be refused, cut short, or summarized: {text[:160]}")
         out_md.write_text(text + "\n")
         save_manifest(work, manifest)
         log(f"  {words(text)} words in {reply.get('elapsedMs', 0) / 1000:.0f}s, {reply.get('conversation')}")
@@ -376,7 +415,10 @@ def summarize(args: argparse.Namespace, work: Path) -> Path:
     command = ["chatgpt", "prompt", instructions, "--file", str(transcript), "--no-search", "--session", session, "--new"]
     command += ["--timeout", str(args.summary_timeout)]
     record = manifest.setdefault("summary", {})
-    reply = run_job("chatgpt", command, record, lambda: save_manifest(work, manifest), args.summary_timeout + JOB_GRACE_SECONDS)
+    reply = run_job(
+        "chatgpt", command, record, lambda: save_manifest(work, manifest), args.summary_timeout + JOB_GRACE_SECONDS,
+        args.resend, "the summary", "summary.md",
+    )
 
     answer = plain_markdown(str(reply.get("answer", "")))
     if not answer:
@@ -411,6 +453,9 @@ def main() -> int:
         p.add_argument("--instructions", help="replace the default summary instructions")
         p.add_argument("--summary-timeout", type=int, default=1800, help="seconds per ChatGPT turn (default 1800)")
 
+    def resend_option(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--resend", action="store_true", help="send a part or summary again that may have been sent before")
+
     p = sub.add_parser("prepare", help="re-encode and split")
     prepare_options(p)
     p.add_argument("--force", action="store_true", help="redo even if parts exist")
@@ -420,17 +465,20 @@ def main() -> int:
     p.add_argument("--session", help="Gemini session name (default derived from the work directory)")
     p.add_argument("--force", action="store_true", help="retranscribe parts that already have a transcript")
     transcribe_options(p)
+    resend_option(p)
 
     p = sub.add_parser("summarize", help="summarize transcript.md with ChatGPT")
     p.add_argument("work", help="work directory from prepare")
     p.add_argument("--session", help="ChatGPT session name (default derived from the work directory)")
     p.add_argument("--language", help="summary language (default: the transcript's)")
     summarize_options(p)
+    resend_option(p)
 
     p = sub.add_parser("run", help="prepare, transcribe, and summarize")
     prepare_options(p)
     transcribe_options(p)
     summarize_options(p)
+    resend_option(p)
     p.add_argument("--force", action="store_true", help="redo every step")
     p.add_argument("--no-summary", action="store_true", help="stop after the transcript")
 

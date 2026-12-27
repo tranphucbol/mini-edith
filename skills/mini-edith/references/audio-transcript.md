@@ -58,15 +58,17 @@ python3 "$S" summarize DIR [--instructions "..."] [--language English] [--summar
   `<caption>`, `<icon>`) are turned into plain Markdown in `summary.md`.
 - Each Gemini part and the ChatGPT summary are submitted with `--async`, and the job id is kept in
   `manifest.json` (`parts[].job`, `summary.job`) until the answer is saved. A run interrupted while waiting,
-  or stopped with Ctrl-C, resumes by reading that job on the next run instead of sending the part again; a
-  job that failed or was `lost` is dropped and the part is sent anew.
+  or stopped with Ctrl-C, resumes by reading that job on the next run instead of sending the part again.
+- The script retries a part, up to three times, only when mini-edith says that nothing was sent. A turn that may
+  have been sent without its answer arriving is marked `maybeSent` and never sent again unless you pass `--resend`.
 - Existing parts and transcripts are reused; `--force` redoes the step. Set `MINI_EDITH` to run another
   mini-edith build, such as `MINI_EDITH="node /path/to/dist/mini-edith.js"`.
 
 ## Check the result
 
 - Each part logs its word count. A warning under 60 words per minute usually means Gemini summarized or
-  skipped; delete that `parts/part-NN.md` and run `transcribe DIR` again, optionally with a stronger
+  skipped, or refused the file; the warning shows how the answer starts. Delete that `parts/part-NN.md` and run
+  `transcribe DIR` again, optionally with a stronger
   `--model`.
 - A last part that stops mid-sentence may be where the recording ends; check the final minute with
   `ffmpeg -sseof -60` before retrying.
@@ -78,9 +80,11 @@ python3 "$S" summarize DIR [--instructions "..."] [--language English] [--summar
 
 - `mini-edith gemini serve is not running`, or not signed in: see "Before running".
 - `Gemini usage limit reached`: wait, or choose another `--model`.
-- `The prompt may have been sent`: the part may already be in the conversation the error names, or in the newest
-  one of `mini-edith gemini list`; look there first. Running the same command again keeps finished parts and sends
-  this part a second time.
+- `part N ... may already have been sent`: look in the conversation the error names, or in the newest one of
+  `mini-edith gemini list`. If the transcript is there, save it as `parts/part-NN.md`; if not, add `--resend`. Then
+  run the command again without `--force`; finished parts are kept.
+- `part N ... failed`: the error names a cause and does not say that the part was sent. Remove the cause, then run
+  the command again without `--force`.
 - `job ... is still running after ...s; rerun to keep waiting`: the turn is still running in the daemon; run
   the same command again and it waits for that job rather than resubmitting.
 - A ChatGPT turn timing out on a long transcript: raise `--summary-timeout` (at most 3600).

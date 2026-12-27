@@ -36,7 +36,9 @@ under `--json`.
 
 The direct `prompt` and `image` socket frames are answered as a job the daemon waits on itself. The bundled
 audio pipeline submits each part and the summary with `--async`, keeps the job id in `manifest.json` until the
-answer is saved, and on a rerun reads that job instead of sending the part again.
+answer is saved, and on a rerun reads that job instead of sending the part again. It retries by itself only after an
+error that says that nothing was sent. A turn that may have been sent without its answer arriving is marked in
+`manifest.json`, and only `--resend` sends it again.
 
 ## Rationale
 
