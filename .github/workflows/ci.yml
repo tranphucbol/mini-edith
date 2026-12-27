@@ -13,11 +13,12 @@ permissions:
 jobs:
   test:
     # Tests of the session import run on macOS only, because it reads the Keychain; the refusal elsewhere is
-    # tested on Linux only.
+    # tested on Linux only. The Mac is an Intel one, because jobs for Apple silicon often get no runner:
+    # https://github.com/actions/runner-images/issues/15291
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04]
+        os: [macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
