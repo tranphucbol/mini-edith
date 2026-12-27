@@ -573,6 +573,87 @@ describe("replaceImportedCookies", () => {
     };
   }
 
+  const targets = [
+    ["ChatGPT", chatgptImportTarget, ".chatgpt.com"],
+    ["Gemini", geminiImportTarget, ".google.com"],
+  ] as const;
+
+  describe.each(targets)("after a failed %s import", (_name, target, domain) => {
+    const session = { ...imported, name: target.session.prefix, domain };
+    const stored = [
+      { ...session, value: "earlier-session", expires: 1_900_000_000, sameSite: "None" as const },
+      { ...session, name: "cf_clearance", value: "earlier-clearance", httpOnly: false },
+      { ...session, name: "other", domain: "other.example.test", value: "another-site" },
+    ];
+    const byName = (rows: readonly { name: string }[]) => rows.toSorted((a, b) => a.name.localeCompare(b.name));
+    const failure = (store: ReturnType<typeof jar>) =>
+      replaceImportedCookies(store, target, [session]).then(
+        () => undefined,
+        (error: unknown) => error as Error,
+      );
+    /** Refuses the first `count` writes with a message like Playwright's, which quotes the cookie. */
+    const refusing = (count: number) => {
+      const store = jar(stored);
+      const write = store.addCookies;
+      let writes = 0;
+      store.addCookies = async (cookies) => {
+        writes += 1;
+        if (writes <= count) throw new Error(`Invalid cookie fields ${JSON.stringify(cookies)}`);
+        await write(cookies);
+      };
+      return store;
+    };
+
+    test("the earlier cookies are all back, whole", async () => {
+      const store = refusing(1);
+      const error = await failure(store);
+      expect(error?.message).toContain("The profile was put back as it was before the import.");
+      expect(byName(await store.cookies())).toEqual(byName(stored));
+      expect(Bun.inspect(error)).not.toMatch(/imported-session|earlier-/);
+    });
+
+    test("a session the browser dropped without a word counts as failed", async () => {
+      const store = jar(stored);
+      const write = store.addCookies;
+      store.addCookies = (cookies) => write(cookies.filter((cookie) => cookie.value !== session.value));
+      expect((await failure(store))?.message).toContain("could not be written");
+      expect(byName(await store.cookies())).toEqual(byName(stored));
+    });
+
+    test("a restore that fails too is said, without a value", async () => {
+      const error = await failure(refusing(2));
+      expect(error?.message).toContain("could not be put back either, so sign in again.");
+      expect(Bun.inspect(error)).not.toMatch(/imported-session|earlier-/);
+    });
+
+    test("cookies a failed write left behind are gone after the restore", async () => {
+      const store = jar(stored);
+      const write = store.addCookies;
+      let writes = 0;
+      store.addCookies = async (cookies) => {
+        writes += 1;
+        await write(writes === 1 ? [{ ...session, name: `${session.name}.half` }] : cookies);
+        if (writes === 1) throw new Error("half written");
+      };
+      expect((await failure(store))?.message).toContain("put back as it was");
+      expect(byName(await store.cookies())).toEqual(byName(stored));
+    });
+
+    test("a restore that lands with another value is said too", async () => {
+      const store = refusing(1);
+      const write = store.addCookies;
+      store.addCookies = (cookies) => write(cookies.map((cookie) => ({ ...cookie, value: "other" })));
+      expect((await failure(store))?.message).toContain("could not be put back either");
+    });
+
+    test("a restore the browser dropped without a word is said too", async () => {
+      const store = refusing(1);
+      const write = store.addCookies;
+      store.addCookies = (cookies) => write(cookies.filter((cookie) => cookie.value !== "earlier-session"));
+      expect((await failure(store))?.message).toContain("could not be put back either");
+    });
+  });
+
   test("drops leftovers on the target's domains, including cookies the import will not carry", async () => {
     const store = jar([
       { name: "cf_clearance", domain: ".chatgpt.com", path: "/" },

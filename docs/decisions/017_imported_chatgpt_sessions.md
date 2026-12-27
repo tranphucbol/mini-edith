@@ -29,7 +29,8 @@ safe-storage password that decrypts the jar is identified by the browser, not by
 The read lives in `src/core/session/chromium-profile.ts` and uses `keychain.ts`, the single place mini-edith
 invokes `/usr/bin/security`. The write is `ChatGptBrowser.importSession`, which takes the profile lock, opens
 a window **without navigating**, clears every cookie already on ChatGPT's domains, calls `addCookies`, and
-closes. The command adapter orchestrates and reports. Clearing first is what makes a second import replace a
+closes. When the write fails, or the browser drops the session cookie it was given, the cookies that were there
+before are put back and read again, and the error says whether that worked. The command adapter orchestrates and reports. Clearing first is what makes a second import replace a
 broken jar: `addCookies` merges, so a leftover Playwright `cf_clearance` would otherwise survive and keep the
 profile in Cloudflare's interstitial. The source `cf_clearance` is still not imported. The profile earns its
 own in an ordinary, unautomated window of the same browser that the import opens afterwards. A clearance the

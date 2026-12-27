@@ -1940,7 +1940,7 @@ describe("chatgpt session import", () => {
   test("releases the profile lock even when the cookies are refused", async () => {
     const fixture = importHarness({ refuseCookies: true });
 
-    await expect(fixture.browser.importSession(importable)).rejects.toThrow("synthetic addCookies failure");
+    await expect(fixture.browser.importSession(importable)).rejects.toThrow("The profile was put back as it was");
     // A held lock would make the next `serve` refuse with a contention error nothing could clear.
     expect(fixture.lock).toEqual(["acquire", "release"]);
     expect(fixture.closes).toBe(1);

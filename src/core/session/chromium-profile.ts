@@ -4,6 +4,7 @@ import { createDecipheriv, createHash, pbkdf2 } from "node:crypto";
 import { copyFile, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { MiniEdithError } from "@/core/errors.ts";
 import { keychainPromptTimeoutMs, readKeychainPassword } from "./keychain.ts";
 
 /**
@@ -492,23 +493,78 @@ export function cookiesToClearForImport<T extends { domain: string }>(
 }
 
 /** The cookie jar operations an import needs, satisfied by Playwright's `BrowserContext`. */
-export interface ImportableCookieJar {
-  cookies(): Promise<readonly { name: string; domain: string; path: string }[]>;
+export interface ImportableCookieJar<T extends StoredCookie = ImportedCookie> {
+  cookies(): Promise<readonly T[]>;
   clearCookies(filter: { name: string; domain: string; path: string }): Promise<void>;
-  addCookies(cookies: readonly ImportedCookie[]): Promise<void>;
+  addCookies(cookies: readonly (T | ImportedCookie)[]): Promise<void>;
 }
 
-/** Drops every cookie on the target's domains, then writes the imported set. */
-export async function replaceImportedCookies(
-  jar: ImportableCookieJar,
+interface StoredCookie {
+  name: string;
+  domain: string;
+  path: string;
+  value?: string;
+}
+
+/**
+ * Drops every cookie on the target's domains, then writes the imported set.
+ *
+ * Clearing first means a failed write would leave the profile signed out, so what was there is put back and
+ * read again. Neither error carries a cause, because Playwright quotes a cookie it refuses, value included.
+ */
+export async function replaceImportedCookies<T extends StoredCookie>(
+  jar: ImportableCookieJar<T>,
   target: CookieImportTarget,
   cookies: readonly ImportedCookie[],
 ): Promise<void> {
-  const stale = cookiesToClearForImport(target, await jar.cookies());
-  for (const cookie of stale) {
-    await jar.clearCookies({ name: cookie.name, domain: cookie.domain, path: cookie.path });
+  const stale = [...cookiesToClearForImport(target, await jar.cookies())];
+  try {
+    await clearFrom(jar, stale);
+    await jar.addCookies([...cookies]);
+    // Chromium can drop a cookie it was given without a word, which would leave no session at all.
+    if (holdsSession(target, cookies) && !holdsSession(target, await jar.cookies())) throw new Error("dropped");
+  } catch {
+    const refused = `The imported ${target.label} cookies could not be written.`;
+    if (await restored(jar, target, stale)) {
+      throw new MiniEdithError("UPSTREAM_ERROR", `${refused} The profile was put back as it was before the import.`);
+    }
+    throw new MiniEdithError(
+      "UPSTREAM_ERROR",
+      `${refused} The earlier ${target.label} sign-in could not be put back either, so sign in again.`,
+    );
   }
-  await jar.addCookies([...cookies]);
+}
+
+function holdsSession(target: CookieImportTarget, cookies: readonly StoredCookie[]): boolean {
+  return cookiesToClearForImport(target, cookies).some((cookie) => cookie.name.startsWith(target.session.prefix));
+}
+
+async function clearFrom(jar: Pick<ImportableCookieJar, "clearCookies">, cookies: readonly StoredCookie[]) {
+  for (const { name, domain, path } of cookies) await jar.clearCookies({ name, domain, path });
+}
+
+/** Puts `earlier` back in place of whatever a failed import left, and reads the jar to know that it is there. */
+async function restored<T extends StoredCookie>(
+  jar: ImportableCookieJar<T>,
+  target: CookieImportTarget,
+  earlier: readonly T[],
+): Promise<boolean> {
+  try {
+    await clearFrom(jar, cookiesToClearForImport(target, await jar.cookies()));
+    if (earlier.length > 0) await jar.addCookies(earlier);
+    const now = cookiesToClearForImport(target, await jar.cookies());
+    return earlier.every((cookie) =>
+      now.some(
+        (entry) =>
+          entry.name === cookie.name &&
+          entry.domain === cookie.domain &&
+          entry.path === cookie.path &&
+          entry.value === cookie.value,
+      ),
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**

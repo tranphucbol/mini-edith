@@ -37,7 +37,8 @@ Closing the window early, or leaving sign-in unfinished for five minutes, fails 
 instead. `mini-edith gemini profiles` lists the browser profiles it can read, and `--profile` and `--dir` work as they
 do for `mini-edith chatgpt import-session`. It copies every `google.com` cookie, which is your whole Google account,
 and Google revokes a session that two browsers keep using, signing both out. Prefer `auth`; if you import, sign in
-from a private or guest window, import from it, and close it.
+from a private or guest window, import from it, and close it. An import that fails to write its cookies puts the
+earlier sign-in back.
 
 mini-edith sends a prompt only while Gemini's composer holds all of it and `--timeout` has not passed. If not, it
 clears the composer and fails, saying that nothing was sent; a prompt over the selected model's limit fails

@@ -72,6 +72,8 @@ are deliberately left behind because they are bound to the browser that obtained
 only. The result **shares** the source browser's session rather than copying it: signing out there ends it
 in mini-edith too. See [decision 017](../decisions/017_imported_chatgpt_sessions.md).
 
+If the cookies cannot be written, the import fails and puts the earlier sign-in back.
+
 After writing the cookies, the import opens ChatGPT once in an ordinary window of the same browser mini-edith
 uses, on mini-edith's ChatGPT profile, and closes it by itself once Cloudflare's check has passed there, usually
 within 35 seconds. The session does the same whenever a page load lands on Cloudflare's "Just a moment..."
