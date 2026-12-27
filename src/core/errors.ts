@@ -12,6 +12,11 @@ export const miniEdithErrorCodes = [
   "GEMINI_SIGNED_OUT",
   "GEMINI_NOT_GROUNDED",
   "GEMINI_MODEL_UNAVAILABLE",
+  "PERPLEXITY_NOT_RUNNING",
+  "PERPLEXITY_SIGNED_OUT",
+  "PERPLEXITY_NOT_GROUNDED",
+  "PERPLEXITY_MODEL_UNAVAILABLE",
+  "PERPLEXITY_LIMIT_REACHED",
 ] as const;
 
 export type MiniEdithErrorCode = (typeof miniEdithErrorCodes)[number];

@@ -2,7 +2,7 @@ import { findTool, toolRegistry } from "./registry.ts";
 import type { ParsedArgs } from "./args.ts";
 import type { CommandDefinition, ToolDefinition } from "./types.ts";
 
-const header = "mini-edith - ChatGPT and Gemini from the terminal";
+const header = "mini-edith - ChatGPT, Gemini, and Perplexity from the terminal";
 
 /** Shape what a command prints, so they belong only on a page whose command prints something. */
 const outputOptions = [

@@ -24,7 +24,7 @@ behind it is worse than one that refuses in a way the reader can act on.
 
 ## Consequences
 
-- ChatGPT and Gemini have separate profiles and so separate locks; one never blocks the other.
+- ChatGPT, Gemini, and Perplexity have separate profiles and so separate locks; one never blocks the other.
 - A crashed daemon never blocks the next one.
 - The lock is also the record of which process to signal when a daemon refuses `stop` (decision 016).
 - An outside Playwright process takes no such lock. Stop the daemon before opening a profile by hand.

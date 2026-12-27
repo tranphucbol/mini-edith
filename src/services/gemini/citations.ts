@@ -1,3 +1,5 @@
+import type { AssistantSource } from "@/services/assistant/sources.ts";
+
 /**
  * The sources Gemini's Google Search tool consulted for one answer.
  *
@@ -5,12 +7,9 @@
  * them and printed under the answer in the same shape as ChatGPT's (decision 011).
  */
 
-export interface GeminiSource {
-  /** The number shown in the sources block as `[n]`. */
-  number: number;
-  title?: string;
-  url: string;
-}
+export type GeminiSource = AssistantSource;
+
+export { formatSources } from "@/services/assistant/sources.ts";
 
 function at(value: unknown, ...path: number[]): unknown {
   let current = value;
@@ -48,11 +47,4 @@ export function readSources(candidate: unknown): GeminiSource[] {
     }
   }
   return sources;
-}
-
-/** Formats the sources block printed under an answer. Empty when nothing was consulted. */
-export function formatSources(sources: readonly GeminiSource[]): string {
-  if (sources.length === 0) return "";
-  const lines = sources.map((source) => `[${source.number}] ${source.title ?? source.url}\n    ${source.url}`);
-  return `Sources:\n${lines.join("\n")}`;
 }

@@ -49,6 +49,17 @@ export const geminiSessionsName = "gemini-sessions.json";
 export const chatgptJobsDirectoryName = "chatgpt-jobs";
 /** Directory name of the Gemini daemon's prompt job records within the data root. */
 export const geminiJobsDirectoryName = "gemini-jobs";
+/**
+ * Directory name of the Chromium persistent profile held open by `mini-edith perplexity serve`.
+ * A sibling of the other two profiles with its own `${profile}.lock`; see docs/decisions/027_perplexity_prompting.md.
+ */
+export const perplexityBrowserDirectoryName = "perplexity-browser";
+/** File name of the Perplexity daemon's Unix domain socket within the data root. */
+export const perplexitySocketName = "perplexity.sock";
+/** File name of the Perplexity named-session bindings within the data root. */
+export const perplexitySessionsName = "perplexity-sessions.json";
+/** Directory name of the Perplexity daemon's prompt job records within the data root. */
+export const perplexityJobsDirectoryName = "perplexity-jobs";
 /** Applied to the data root and the browser profiles. */
 export const dataDirectoryMode = 0o700;
 

@@ -89,6 +89,8 @@ export interface CookieImportTarget {
   domains: readonly string[];
   /** Cookie names deliberately left behind even inside those domains. */
   excluded: ReadonlySet<string>;
+  /** When set, only cookies whose name starts with one of these are carried, or even decrypted. */
+  names?: readonly string[];
   /** The cookie whose presence proves a session: a name prefix, and the origin that holds it. */
   session: { prefix: string; origin: string };
 }
@@ -130,6 +132,22 @@ export const geminiImportTarget: CookieImportTarget = {
   domains: ["google.com"],
   excluded: new Set<string>(),
   session: { prefix: "__Secure-1PSID", origin: "https://google.com" },
+};
+
+/**
+ * Perplexity's own session, and nothing of the account that signed in to it.
+ *
+ * Google, Apple, and single sign-on cookies live on their own domains and are never needed: Perplexity
+ * issues its own session after the sign-in. Its domain also holds analytics, load-balancer, and Cloudflare
+ * cookies, so the names are an allowlist rather than exclusions. The prefix also covers a token stored in
+ * chunks, as ChatGPT's is.
+ */
+export const perplexityImportTarget: CookieImportTarget = {
+  label: "Perplexity",
+  domains: ["perplexity.ai"],
+  excluded: new Set<string>(),
+  names: ["__Secure-next-auth.session-token"],
+  session: { prefix: "__Secure-next-auth.session-token", origin: "https://www.perplexity.ai" },
 };
 
 /** Chromium's key derivation on macOS, unchanged since the scheme was introduced. */
@@ -474,6 +492,7 @@ function hostBelongsToTarget(target: CookieImportTarget, hostKey: string): boole
 /** Whether a row belongs to the target and is not one of the cookies deliberately left behind. */
 function isImportable(target: CookieImportTarget, hostKey: string, name: string): boolean {
   if (target.excluded.has(name)) return false;
+  if (target.names && !target.names.some((prefix) => name.startsWith(prefix))) return false;
   return hostBelongsToTarget(target, hostKey);
 }
 

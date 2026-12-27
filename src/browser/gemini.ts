@@ -11,16 +11,11 @@ import {
   sessionCookieNames,
   type ImportedCookie,
 } from "@/core/session/chromium-profile.ts";
-import {
-  createDirectoryLock,
-  profileLockDirectory,
-  type DirectoryLock,
-  type LockHandle,
-  type LockOwner,
-} from "@/core/session/lock.ts";
+import type { DirectoryLock, LockHandle } from "@/core/session/lock.ts";
 import type { GeminiModelOption, GeminiUpload } from "@/services/gemini/daemon.ts";
 import { passCheckInPlainBrowser, type ClearanceOptions, type ClearanceOutcome } from "./chatgpt-clearance.ts";
 import { splitPromptLines, textDifference } from "./chatgpt.ts";
+import { createHeldProfileLock, placeOutOfView } from "./held-window.ts";
 
 /**
  * Owns the one headed Chromium profile that talks to Gemini, and nothing else.
@@ -204,16 +199,6 @@ interface PickerEntry {
   selected: boolean;
 }
 
-/**
- * Where the held window sits: asked for far beyond the bottom-right corner, which macOS clamps to a corner
- * sliver about 40 px square.
- *
- * Not minimized as ChatGPT's is: a minimized window produces no frames, and Gemini renders its mode picker
- * and an opened conversation's turns only on frames, so each took 20 to 35 s minimized against about 2 s
- * here. A window left mostly on screen would cover the user's work.
- */
-const outOfViewBounds = { left: 100_000, top: 100_000, width: 1280, height: 900 } as const;
-
 export type GeminiContextLauncher = (
   userDataDir: string,
   options: { headless: boolean } & Config["browser"],
@@ -222,21 +207,13 @@ export type GeminiContextLauncher = (
 const launchGeminiContext: GeminiContextLauncher = (userDataDir, options) =>
   chromium.launchPersistentContext(userDataDir, options);
 
-/** A daemon holds the profile for as long as it runs, so only a dead owner may be displaced. */
 function createGeminiLock(profile: string): DirectoryLock {
-  return createDirectoryLock({
-    directory: profileLockDirectory(profile),
-    timeoutMs: 0,
-    retryMs: 1,
-    stale: (owner, { isProcessAlive }) => !isProcessAlive(owner.pid),
-    contended: (owner: LockOwner | undefined) => {
-      const holder = owner ? ` (pid ${owner.pid})` : "";
-      return new Error(
-        `The Gemini browser profile is already held${holder}. ` +
-          `Only one "mini-edith gemini serve" can run at a time; stop it with: mini-edith gemini stop`,
-      );
-    },
-  });
+  return createHeldProfileLock(
+    profile,
+    (holder) =>
+      `The Gemini browser profile is already held${holder}. ` +
+      `Only one "mini-edith gemini serve" can run at a time; stop it with: mini-edith gemini stop`,
+  );
 }
 
 export type GeminiAuthOutcome = "already-signed-in" | "signed-in";
@@ -297,12 +274,7 @@ export class GeminiBrowser {
     const context = this.requireContext();
     if (typeof context.newCDPSession !== "function") return;
     try {
-      const cdp = await context.newCDPSession(this.requirePage());
-      const { windowId } = await cdp.send("Browser.getWindowForTarget");
-      // A window restored from a saved minimized or maximized state ignores bounds until it is normal.
-      await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
-      await cdp.send("Browser.setWindowBounds", { windowId, bounds: outOfViewBounds });
-      await cdp.detach();
+      await placeOutOfView(context, this.requirePage());
     } catch (error) {
       this.logger?.log({
         level: "warn",

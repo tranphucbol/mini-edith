@@ -1,7 +1,7 @@
 {
   "name": "mini-edith",
   "version": "0.1.0",
-  "description": "ChatGPT and Gemini from the terminal",
+  "description": "ChatGPT, Gemini, and Perplexity from the terminal",
   "private": true,
   "license": "MIT",
   "type": "module",

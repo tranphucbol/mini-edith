@@ -49,7 +49,7 @@ describe("request fingerprint guardrail", () => {
   const sources = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".ts"));
   const sendsOwnRequests = /context\.request\.|this\.fetch\(|\bfetch\(/;
   // Page-driven calls run inside the user's browser pages and are deliberately left untagged.
-  const pageLane = new Set(["browser/chatgpt.ts", "browser/gemini.ts"]);
+  const pageLane = new Set(["browser/chatgpt.ts", "browser/gemini.ts", "browser/perplexity.ts"]);
 
   test("every transport that sends its own requests merges the fingerprint", () => {
     const senders = sources.filter((path) => sendsOwnRequests.test(source(path)) && !pageLane.has(path));

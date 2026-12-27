@@ -10,7 +10,7 @@ import { integerOption, type ParsedArgs } from "./args.ts";
 import { handled, output, type CommandOutcome, type ToolContext } from "./types.ts";
 
 /**
- * What `prompt --async`, `job`, `jobs`, and `cancel` share between the ChatGPT and Gemini adapters.
+ * What `prompt --async`, `job`, `jobs`, and `cancel` share between the ChatGPT, Gemini, and Perplexity adapters.
  * See docs/decisions/021_assistant_prompt_jobs.md.
  */
 

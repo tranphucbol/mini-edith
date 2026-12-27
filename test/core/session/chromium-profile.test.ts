@@ -13,6 +13,7 @@ import {
   cookiesToClearForImport,
   geminiImportTarget,
   listChromiumProfiles,
+  perplexityImportTarget,
   readImportableCookies,
   replaceImportedCookies,
   resolveChromiumProfile,
@@ -333,6 +334,52 @@ describe("Gemini cookie import target", () => {
   });
 });
 
+describe("perplexity cookie import target", () => {
+  const session = "__Secure-next-auth.session-token";
+
+  test("carries Perplexity's own session and no other domain's or service's cookie", async () => {
+    const cookies = await read(
+      jar(24, [
+        row({ host_key: "www.perplexity.ai", name: session }),
+        row({ host_key: ".perplexity.ai", name: `${session}.0` }),
+        // The account that signed in, whichever provider it came from.
+        row({ host_key: ".google.com", name: "__Secure-1PSID" }),
+        row({ host_key: "accounts.google.com", name: "__Host-GAPS" }),
+        row({ host_key: "appleid.apple.com", name: "myacinfo" }),
+        // The same cookie name on another next-auth site, and a domain that merely ends the same way.
+        row({ host_key: ".chatgpt.com", name: session }),
+        row({ host_key: "notperplexity.ai", name: session }),
+        row({ host_key: "perplexity.ai.example.com", name: session }),
+        // Perplexity's own analytics, load-balancer, and Cloudflare cookies.
+        row({ host_key: ".perplexity.ai", name: "cf_clearance" }),
+        row({ host_key: ".perplexity.ai", name: "__cf_bm" }),
+        row({ host_key: "www.perplexity.ai", name: "pplx.visitor-id" }),
+        row({ host_key: "www.perplexity.ai", name: "AWSALB" }),
+      ]),
+      {},
+      perplexityImportTarget,
+    );
+
+    expect(cookies.map((cookie) => `${cookie.domain} ${cookie.name}`)).toEqual([
+      `www.perplexity.ai ${session}`,
+      `.perplexity.ai ${session}.0`,
+    ]);
+  });
+
+  test("does not even decrypt the cookies it leaves behind", async () => {
+    const cookies = await read(
+      jar(24, [
+        row({ host_key: "www.perplexity.ai", name: session }),
+        row({ host_key: ".google.com", name: "SID", encrypted_value: "76393900" }),
+        row({ host_key: ".perplexity.ai", name: "other", encrypted_value: "76393900" }),
+      ]),
+      {},
+      perplexityImportTarget,
+    );
+    expect(cookies).toHaveLength(1);
+  });
+});
+
 describe("chromium profile resolution", () => {
   let userDataDir: string;
 
@@ -576,6 +623,7 @@ describe("replaceImportedCookies", () => {
   const targets = [
     ["ChatGPT", chatgptImportTarget, ".chatgpt.com"],
     ["Gemini", geminiImportTarget, ".google.com"],
+    ["Perplexity", perplexityImportTarget, "www.perplexity.ai"],
   ] as const;
 
   describe.each(targets)("after a failed %s import", (_name, target, domain) => {

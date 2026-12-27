@@ -24,7 +24,7 @@ exist. The file is JSON with `//` and `/* */` comments and trailing commas allow
 All four keys are optional. A file that fails to parse, has an unknown key, or has a wrong value fails the command,
 naming the file and the key. An explicit `--debug` or `--debug-level` always overrides the file.
 
-The `browser` block chooses the binary that opens both persistent profiles, and nothing else about the launch. Set
+The `browser` block chooses the binary that opens every persistent profile, and nothing else about the launch. Set
 exactly one of `channel` — one of `chromium`, `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary`, `msedge`,
 `msedge-beta`, `msedge-dev`, or `msedge-canary` — or `executablePath`, an absolute path, a `~` path, or a path
 relative to the settings file, naming the binary itself. On macOS that is the file inside the bundle, as

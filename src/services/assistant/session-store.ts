@@ -12,7 +12,7 @@ import type { Logger } from "@/core/debug.ts";
  * a reader started mid-write never sees a torn record. See
  * docs/decisions/014_chatgpt_conversation_reads_and_named_sessions.md.
  *
- * Shared by the ChatGPT and Gemini daemons, which differ only in the file's path and the area named in a
+ * Shared by the ChatGPT, Gemini, and Perplexity daemons, which differ only in the file's path and the area named in a
  * warning.
  */
 
@@ -38,6 +38,7 @@ export interface NamedSessionStoreOptions {
 const unreadableMessages = {
   chatgpt: "chatgpt.sessions file could not be read",
   gemini: "gemini.sessions file could not be read",
+  perplexity: "perplexity.sessions file could not be read",
 } as const;
 
 /**

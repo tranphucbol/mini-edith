@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { chatgptLogName } from "@/core/data-root.ts";
 import { readLockOwner } from "@/core/session/lock.ts";
+import { areaTitles, type JobArea } from "@/services/assistant/jobs.ts";
 
 /**
  * Starting the held session in the background.
@@ -45,11 +46,9 @@ export interface BackgroundStartOptions {
   now?: () => number;
   timeoutMs?: number;
   pollMs?: number;
-  /** The command area re-invoked as `<area> serve --foreground`; the Gemini daemon shares this launcher. */
-  area?: "chatgpt" | "gemini";
+  /** The command area re-invoked as `<area> serve --foreground`; every assistant daemon shares this launcher. */
+  area?: JobArea;
 }
-
-const areaTitles = { chatgpt: "ChatGPT", gemini: "Gemini" } as const;
 
 export interface BackgroundStart extends DaemonState {
   /** False when a daemon was already listening, so nothing was spawned. */

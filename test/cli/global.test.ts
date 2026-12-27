@@ -8,7 +8,7 @@ import {
 import type { ToolDefinition } from "@/cli/types.ts";
 import { dependencies, testConfig } from "./harness.ts";
 
-const help = `mini-edith - ChatGPT and Gemini from the terminal
+const help = `mini-edith - ChatGPT, Gemini, and Perplexity from the terminal
 
 Usage:
   mini-edith <area> <command> [options]
@@ -16,12 +16,14 @@ Usage:
   mini-edith <area> <command> --help    Usage for one command
 
 Areas:
-  mini-edith chatgpt  Prompt ChatGPT with web search, collect its citations, and generate images
-  mini-edith gemini   Prompt Gemini with files and model choice, require Search grounding, and continue conversations
+  mini-edith chatgpt     Prompt ChatGPT with web search, collect its citations, and generate images
+  mini-edith gemini      Prompt Gemini with files and model choice, require Search grounding, and continue conversations
+  mini-edith perplexity  Prompt Perplexity and get its answer with numbered sources, and continue conversations
 
 Authentication:
   mini-edith chatgpt serve [--foreground]
   mini-edith gemini auth [--refresh]
+  mini-edith perplexity auth [--refresh]
 
 Options:
   --json                 Print machine-readable JSON
@@ -112,6 +114,9 @@ describe("global command behavior", () => {
       );
       await expect(runApplication(["gemini", command], dependencies())).rejects.toThrow(
         `Unknown Gemini command: ${command}`,
+      );
+      await expect(runApplication(["perplexity", command], dependencies())).rejects.toThrow(
+        `Unknown Perplexity command: ${command}`,
       );
     });
   }

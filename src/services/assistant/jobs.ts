@@ -5,7 +5,7 @@ import type { Logger } from "@/core/debug.ts";
 import { MiniEdithError, isMiniEdithErrorCode, type MiniEdithErrorCode } from "@/core/errors.ts";
 
 /**
- * Prompt jobs: a ChatGPT or Gemini turn the daemon holds, submitted at once and read back later; see
+ * Prompt jobs: a ChatGPT, Gemini, or Perplexity turn the daemon holds, submitted at once and read back later; see
  * docs/decisions/021_assistant_prompt_jobs.md.
  *
  * The daemon that runs the turn owns the job, so no caller's socket stays open for the length of a turn,
@@ -14,7 +14,13 @@ import { MiniEdithError, isMiniEdithErrorCode, type MiniEdithErrorCode } from "@
  */
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled" | "lost";
-export type JobArea = "chatgpt" | "gemini";
+export const jobAreas = ["chatgpt", "gemini", "perplexity"] as const;
+export type JobArea = (typeof jobAreas)[number];
+/** The product name each area is called by in a message. */
+export const areaTitles = { chatgpt: "ChatGPT", gemini: "Gemini", perplexity: "Perplexity" } as const satisfies Record<
+  JobArea,
+  string
+>;
 export type JobKind = "prompt" | "image";
 
 /** The states a job never leaves. */
@@ -39,7 +45,7 @@ export const lostJobMessage = "the daemon stopped before this turn finished";
 
 /** For an error after which nobody can tell whether the turn's prompt left the browser. */
 export function maybeSentWarning(area: JobArea): string {
-  return `The prompt may have been sent; check ${areaTitle(area)} before rerunning it.`;
+  return `The prompt may have been sent; check ${areaTitles[area]} before rerunning it.`;
 }
 
 export interface JobError {
@@ -87,13 +93,9 @@ export function parseJobLimit(value: unknown): number {
 }
 
 export function jobNotFound(area: JobArea, id: string): MiniEdithError {
-  return new MiniEdithError("NOT_FOUND", `No ${areaTitle(area)} job ${id}. List them with: mini-edith ${area} jobs`, {
+  return new MiniEdithError("NOT_FOUND", `No ${areaTitles[area]} job ${id}. List them with: mini-edith ${area} jobs`, {
     area,
   });
-}
-
-function areaTitle(area: JobArea): string {
-  return area === "chatgpt" ? "ChatGPT" : "Gemini";
 }
 
 const partialReply = Symbol("partialReply");
@@ -131,11 +133,13 @@ export interface JobStoreOptions {
 const unreadableMessages = {
   chatgpt: "chatgpt.jobs record could not be read",
   gemini: "gemini.jobs record could not be read",
+  perplexity: "perplexity.jobs record could not be read",
 } as const;
 
 const unwritableMessages = {
   chatgpt: "chatgpt.jobs record could not be written",
   gemini: "gemini.jobs record could not be written",
+  perplexity: "perplexity.jobs record could not be written",
 } as const;
 
 /**

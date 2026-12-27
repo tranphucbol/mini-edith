@@ -9,6 +9,10 @@ import {
   geminiJobsDirectoryName,
   geminiSessionsName,
   geminiSocketName,
+  perplexityBrowserDirectoryName,
+  perplexityJobsDirectoryName,
+  perplexitySessionsName,
+  perplexitySocketName,
   resolveDataRoot,
 } from "./data-root.ts";
 import type { Settings } from "./settings.ts";
@@ -59,6 +63,17 @@ export interface Config {
   geminiSessions: string;
   /** The Gemini daemon's prompt job records, `<dataRoot>/gemini-jobs`, created `0700`. */
   geminiJobs: string;
+  /**
+   * The Perplexity daemon's Chromium persistent profile, `<dataRoot>/perplexity-browser`, held open by
+   * `mini-edith perplexity serve`. See docs/decisions/027_perplexity_prompting.md.
+   */
+  perplexityProfile: string;
+  /** The Perplexity daemon's Unix domain socket, `<dataRoot>/perplexity.sock`, created `0600`. */
+  perplexitySocket: string;
+  /** The Perplexity named-session bindings, `<dataRoot>/perplexity-sessions.json`, created `0600`. */
+  perplexitySessions: string;
+  /** The Perplexity daemon's prompt job records, `<dataRoot>/perplexity-jobs`, created `0700`. */
+  perplexityJobs: string;
   /** The browser binary from settings, empty unless the file names one. There is no environment override. */
   browser: BrowserLaunch;
 }
@@ -79,6 +94,10 @@ export function loadConfig(
     geminiSocket: join(dataRoot, geminiSocketName),
     geminiSessions: join(dataRoot, geminiSessionsName),
     geminiJobs: join(dataRoot, geminiJobsDirectoryName),
+    perplexityProfile: join(dataRoot, perplexityBrowserDirectoryName),
+    perplexitySocket: join(dataRoot, perplexitySocketName),
+    perplexitySessions: join(dataRoot, perplexitySessionsName),
+    perplexityJobs: join(dataRoot, perplexityJobsDirectoryName),
     browser: { ...settings?.browser },
   };
 }

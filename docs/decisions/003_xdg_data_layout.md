@@ -21,6 +21,7 @@ $XDG_DATA_HOME/mini-edith       (default ~/.local/share/mini-edith, mode 0700)
 ├── chatgpt-sessions.json       named sessions, mode 0600
 ├── chatgpt-jobs/               prompt jobs, mode 0700 with 0600 files
 ├── gemini-browser/, gemini.sock, gemini.log, gemini-sessions.json, gemini-jobs/
+├── perplexity-browser/, perplexity.sock, perplexity.log, perplexity-sessions.json, perplexity-jobs/
 └── debug.log                   only in a file debug mode, mode 0600
 ```
 

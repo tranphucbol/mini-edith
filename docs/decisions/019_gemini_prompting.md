@@ -116,5 +116,5 @@ The Flash model was observed answering slowly and sometimes failing server-side;
 How long a signed-in profile stays valid without use is not yet measured. When it lapses, prompts fail
 with `GEMINI_SIGNED_OUT` and `mini-edith gemini auth` signs in again.
 
-ChatGPT and Gemini share the session store in `src/services/assistant/session-store.ts`, the background
+ChatGPT, Gemini, and Perplexity share the session store in `src/services/assistant/session-store.ts`, the background
 launcher, which takes the area it starts, and the plain-window helper, which takes a sign-in target.

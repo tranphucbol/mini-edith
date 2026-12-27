@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Decision
 
-Every ChatGPT and Gemini turn runs as a job in its daemon. A `submit` frame carries the prompt or image
+Every ChatGPT, Gemini, and Perplexity turn runs as a job in its daemon. A `submit` frame carries the prompt or image
 request, and the daemon answers `{ kind: "submitted", job }` as soon as the job is recorded, then runs it in
 its single-page queue. `job { id }` reads one job, `jobs { limit }` lists the jobs newest first, and `cancel {
 id }` drops a job that is still `queued`; a running turn is refused with `PRECONDITION_FAILED`, since the page
@@ -14,7 +14,7 @@ cannot abandon a turn half sent. A job's state is `queued`, `running`, `done`, `
 for `GEMINI_NOT_GROUNDED`, the answer that was not grounded. `status` and `stop` are answerable at any
 protocol version.
 
-The daemon writes each job as `<data root>/chatgpt-jobs/<id>.json` or `<data root>/gemini-jobs/<id>.json`,
+The daemon writes each job as `<data root>/<area>-jobs/<id>.json`, such as `<data root>/chatgpt-jobs/<id>.json`,
 mode 0600 in a 0700 directory, written atomically on every change. A ChatGPT image is written beside its
 record as `<id>.<ext>` and read back only on request, so a job read stays small. On start and after each
 job finishes, the daemon keeps the newest 100 records no older than seven days and removes the rest, with

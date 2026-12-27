@@ -15,6 +15,10 @@ describe("loadConfig", () => {
       geminiSocket: "/home/tester/.local/share/mini-edith/gemini.sock",
       geminiSessions: "/home/tester/.local/share/mini-edith/gemini-sessions.json",
       geminiJobs: "/home/tester/.local/share/mini-edith/gemini-jobs",
+      perplexityProfile: "/home/tester/.local/share/mini-edith/perplexity-browser",
+      perplexitySocket: "/home/tester/.local/share/mini-edith/perplexity.sock",
+      perplexitySessions: "/home/tester/.local/share/mini-edith/perplexity-sessions.json",
+      perplexityJobs: "/home/tester/.local/share/mini-edith/perplexity-jobs",
       browser: {},
     });
   });

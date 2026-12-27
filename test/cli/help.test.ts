@@ -280,7 +280,16 @@ describe("scoped help", () => {
         .filter(([, command]) => command.output === false)
         .map(([name]) => `${tool.area} ${name}`.trim()),
     );
-    expect(handledCommands).toEqual(["chatgpt serve", "chatgpt stop", "gemini auth", "gemini serve", "gemini stop"]);
+    expect(handledCommands).toEqual([
+      "chatgpt serve",
+      "chatgpt stop",
+      "gemini auth",
+      "gemini serve",
+      "gemini stop",
+      "perplexity auth",
+      "perplexity serve",
+      "perplexity stop",
+    ]);
   });
 
   test("falls back to the title when a tool declares no summary", () => {
