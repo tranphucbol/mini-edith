@@ -35,7 +35,10 @@ function release(...args: string[]) {
 }
 
 function commit(subject: string, version: string): void {
-  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "mini-edith", version, private: true }));
+  // `files` keeps npm's own log, which it writes under HOME while packing, out of the archive: a file that grows
+  // while it is packed fails the pack.
+  const manifest = { name: "mini-edith", version, private: true, files: ["dist"] };
+  writeFileSync(join(root, "package.json"), JSON.stringify(manifest));
   git("add", "-A");
   git("commit", "--quiet", "--allow-empty", "-m", subject);
 }
