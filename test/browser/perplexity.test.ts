@@ -258,7 +258,7 @@ describe("a Perplexity browser that ends", () => {
 
 describe("a Perplexity browser that does not start", () => {
   test.each([
-    [{}, "bunx playwright install chromium"],
+    [{}, "docs/guide/install.md#download-the-browser"],
     [{ channel: "chrome" }, 'configured by "browser.channel"'],
     [{ executablePath: "/opt/x" }, 'configured by "browser.executablePath"'],
   ])("is reported without Playwright's own words, and frees the profile (%j)", async (browser, message) => {

@@ -1,6 +1,6 @@
 {
   "name": "mini-edith",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "ChatGPT, Gemini, and Perplexity from the terminal",
   "private": true,
   "license": "MIT",
@@ -8,6 +8,11 @@
   "bin": {
     "mini-edith": "./dist/mini-edith.js"
   },
+  "files": [
+    "dist/mini-edith.js",
+    "docs",
+    "skills"
+  ],
   "scripts": {
     "dev": "bun run build && node dist/mini-edith.js",
     "build": "vite build && chmod +x dist/mini-edith.js",

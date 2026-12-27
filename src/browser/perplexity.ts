@@ -904,7 +904,8 @@ function fileProblem(
 function launchMessage({ channel, executablePath }: Config["browser"]): string {
   const key = channel ? "channel" : executablePath ? "executablePath" : undefined;
   return key === undefined
-    ? "The Perplexity browser could not be launched. Install Chromium with: bunx playwright install chromium"
+    ? "The Perplexity browser could not be launched. Install Chromium as described in " +
+        "https://github.com/tranphucbol/mini-edith/blob/master/docs/guide/install.md#download-the-browser"
     : `The browser configured by "browser.${key}" could not be launched. ` +
         'Remove the "browser" settings block to use the Chromium mini-edith installs.';
 }

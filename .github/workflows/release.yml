@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+# Two runs for one tag never publish at the same time.
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every tag and master, for the tag check and the release notes.
+          fetch-depth: 0
+          persist-credentials: false
+      - run: scripts/release.sh check "$TAG"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: scripts/release.sh pack release
+      - run: scripts/release.sh verify release
+      - run: scripts/release.sh notes "$TAG" > release/notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          # For "Re-run all jobs": the first attempt's upload is still there.
+          overwrite: true
+
+  # The only job that may write, so it runs no code of this repository or its dependencies.
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          archive="mini-edith-${TAG#v}.tgz"
+          shasum -a 256 -c "$archive.sha256"
+          # By id, because a tag can have a draft and a published release, and `gh release delete` takes either.
+          releases=$(gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | select(.tag_name == env.TAG) | "\(.id) \(.draft and .published_at == null)"')
+          if grep -q ' false$' <<< "$releases"; then
+            echo "::error::Release $TAG is published already, and its files are never replaced. Release a new version."
+            exit 1
+          fi
+          # A run killed while publishing leaves a draft, which was never public.
+          while read -r id _; do
+            [ -z "$id" ] || gh api --silent --method DELETE "repos/$GH_REPO/releases/$id"
+          done <<< "$releases"
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md "$archive" "$archive.sha256"

@@ -3,11 +3,46 @@
 ## Requirements
 
 - macOS for `import-session` and `gemini auth`'s cookie check; the rest is developed and tested on macOS only
-- [Node.js](https://nodejs.org) 22.13 or newer to run it, and [Bun](https://bun.sh) 1.4 or newer to build it
+- [Node.js](https://nodejs.org) 22.13 or newer, which brings npm
 - A ChatGPT account for `mini-edith chatgpt`, a Google account for `mini-edith gemini`, and a Perplexity
   account for `mini-edith perplexity`
 
-## Clone, build, and link
+## Install a release
+
+Each version on the [Releases page](https://github.com/tranphucbol/mini-edith/releases) is one archive that npm
+installs. It is not on the npm registry, so give npm its address:
+
+```sh
+npm install -g https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz
+mini-edith --version
+```
+
+To compare the archive with its SHA-256 file first, download both and install the file:
+
+```sh
+curl -fLO https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz
+curl -fLO https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz.sha256
+shasum -a 256 -c mini-edith-0.2.0.tgz.sha256
+npm install -g ./mini-edith-0.2.0.tgz
+```
+
+To update, stop the daemons with `mini-edith <area> stop`, install the newer version the same way, and download the
+browser again.
+
+## Download the browser
+
+The daemons use the Chromium that belongs to mini-edith's own version of Playwright. After installing a release:
+
+```sh
+node "$(npm root -g)/mini-edith/node_modules/playwright/cli.js" install chromium
+```
+
+`npx playwright install` would fetch the browser of whichever Playwright is newest, which mini-edith does not find. In
+a checkout the command is `bunx playwright install chromium`.
+
+## Build from source
+
+This also needs [Bun](https://bun.sh) 1.4 or newer:
 
 ```sh
 git clone https://github.com/tranphucbol/mini-edith.git
@@ -19,9 +54,8 @@ bun link
 mini-edith --version
 ```
 
-`bunx playwright install chromium` downloads the browser the daemons use. `bun link` puts `mini-edith` in Bun's
-`bin` folder, `~/.bun/bin` by default, which must be on your `PATH`. The link points at this checkout, so keep
-the checkout. Without the link, `node dist/mini-edith.js <args>` is the same command.
+`bun link` puts `mini-edith` in Bun's `bin` folder, `~/.bun/bin` by default, which must be on your `PATH`. The link
+points at this checkout, so keep the checkout. Without the link, `node dist/mini-edith.js <args>` is the same command.
 
 To update, stop the daemons, then pull and build again:
 
@@ -58,15 +92,18 @@ automatic access in [Perplexity](perplexity.md) first.
 ## Install the agent skill
 
 The skill in `skills/mini-edith` teaches a coding agent when to use which command. Link it into the agent's skill
-folder, for the agents you use, from the checkout, and restart the agent:
+folder, for the agents you use, and restart the agent. From a checkout, set `skill` to `"$PWD/skills/mini-edith"`
+instead:
 
 ```sh
-ln -s "$PWD/skills/mini-edith" ~/.claude/skills/mini-edith
-ln -s "$PWD/skills/mini-edith" ~/.codex/skills/mini-edith
-ln -s "$PWD/skills/mini-edith" ~/.config/opencode/skills/mini-edith
+skill="$(npm root -g)/mini-edith/skills/mini-edith"
+ln -s "$skill" ~/.claude/skills/mini-edith
+ln -s "$skill" ~/.codex/skills/mini-edith
+ln -s "$skill" ~/.config/opencode/skills/mini-edith
 ```
 
 ## Uninstall
 
-Run `mini-edith <area> stop` for each area you use, then `bun unlink` in the checkout. Delete
+Run `mini-edith <area> stop` for each area you use, then `npm uninstall -g mini-edith`, or `bun unlink` in a
+checkout. Delete
 `~/.local/share/mini-edith` as well to remove the profiles, sessions, and saved jobs.

@@ -15,15 +15,11 @@ There is no API key and no server.
 
 ## Quick start
 
-You need macOS, [Node.js](https://nodejs.org) 22.13 or newer, and [Bun](https://bun.sh) 1.4 or newer.
+You need macOS and [Node.js](https://nodejs.org) 22.13 or newer.
 
 ```sh
-git clone https://github.com/tranphucbol/mini-edith.git
-cd mini-edith
-bun install
-bunx playwright install chromium
-bun run build
-bun link
+npm install -g https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz
+node "$(npm root -g)/mini-edith/node_modules/playwright/cli.js" install chromium
 
 mini-edith chatgpt serve     # opens a window to sign in the first time
 mini-edith gemini auth       # opens an ordinary window to sign in to Google
@@ -34,7 +30,7 @@ mini-edith perplexity serve
 mini-edith chatgpt prompt "hello"
 ```
 
-[Install](docs/guide/install.md) explains each step.
+[Install](docs/guide/install.md) explains each step, and how to build from source with [Bun](https://bun.sh).
 
 ## What it does
 
@@ -59,6 +55,7 @@ mini-edith chatgpt prompt "hello"
 - [Prompt jobs](docs/guide/assistant-jobs.md): `--async`, `job`, `jobs`, and `cancel`
 - [Configuration and output](docs/guide/configuration.md): the settings file, `--json`, and `--debug`
 - [Safety and where state lives](docs/guide/safety.md): what is sent, what is written, and where
+- [Cut a release](docs/guide/releasing.md), for the maintainer
 - [Decision records](docs/decisions/README.md)
 
 Contributors and coding agents: read [AGENTS.md](AGENTS.md).
