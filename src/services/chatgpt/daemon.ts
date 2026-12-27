@@ -406,7 +406,10 @@ export class ChatGptDaemon {
       return { kind: "list", conversations: readConversationList(raw) };
     }
     if (request.kind === "read") {
-      const transcript = readTranscript(await this.options.session.fetchConversation(request.conversation));
+      const transcript = readTranscript(
+        await this.options.session.fetchConversation(request.conversation),
+        this.warnDrawings,
+      );
       return { kind: "read", conversation: transcript.conversation, title: transcript.title, turns: transcript.turns };
     }
     return { kind: "sessions", sessions: await this.describeSessions() };
@@ -466,6 +469,14 @@ export class ChatGptDaemon {
     return envelope;
   }
 
+  private readonly warnDrawings = (reason: string): void => {
+    this.options.logger?.log({
+      level: "warn",
+      message: "chatgpt.answer drawings could not be read",
+      fields: { reason },
+    });
+  };
+
   private async answer(request: PromptRequest, progress?: JobProgress): Promise<PromptReply> {
     this.busy = true;
     try {
@@ -485,7 +496,7 @@ export class ChatGptDaemon {
       const envelope = selectAnswer(stream);
       if (!envelope) throw new Error("ChatGPT streamed no assistant message. Rerun with --debug to see the turn.");
       const conversation = conversationId(stream) ?? turn.conversation;
-      const resolved = resolveCitations(await this.withRendition(envelope, conversation));
+      const resolved = resolveCitations(await this.withRendition(envelope, conversation), this.warnDrawings);
       // Bound only on success, and kept even if a later turn lands on an unreachable thread: the `open`
       // guard already fails that turn loudly and names the rebind, so retention costs nothing.
       if (conversation) await this.bind(session, conversation);

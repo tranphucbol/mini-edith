@@ -136,7 +136,11 @@ function systemHints(message: ChatGptMessage): string[] {
  * one question. `selectAnswer`'s longest-wins heuristic cannot be reused here, because a transcript has
  * many turns and "longest overall" is meaningless across them.
  */
-function readTurn(message: ChatGptMessage, searched: boolean): ChatGptTranscriptTurn | undefined {
+function readTurn(
+  message: ChatGptMessage,
+  searched: boolean,
+  onWarning?: (reason: string) => void,
+): ChatGptTranscriptTurn | undefined {
   const role = message.author?.role;
   if (role !== "user" && role !== "assistant") return undefined;
   if (message.recipient !== "all") return undefined;
@@ -160,11 +164,11 @@ function readTurn(message: ChatGptMessage, searched: boolean): ChatGptTranscript
             content: { ...message.content, parts: [stripPillPrefix(messageText({ message }), offsets)] },
           },
         };
-  const resolved = resolveCitations(envelope);
+  const resolved = resolveCitations(envelope, onWarning);
   return { role, text: resolved.answer, citations: resolved.citations, images: resolved.images, searched };
 }
 
-export function readTranscript(raw: unknown): ChatGptTranscript {
+export function readTranscript(raw: unknown, onWarning?: (reason: string) => void): ChatGptTranscript {
   const detail = asRecord(raw);
   const mapping = asRecord(detail?.mapping);
   const currentNode = typeof detail?.current_node === "string" ? detail.current_node : undefined;
@@ -181,7 +185,7 @@ export function readTranscript(raw: unknown): ChatGptTranscript {
     const message = node.message;
     if (!message) continue;
     if (message.author?.role === "user") searched = systemHints(message).includes("search");
-    const turn = readTurn(message, searched);
+    const turn = readTurn(message, searched, onWarning);
     if (turn) turns.push(turn);
   }
 

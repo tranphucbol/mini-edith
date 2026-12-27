@@ -79,7 +79,8 @@ reading it would add an extra turn.
 ## Consequences
 
 Answers that use the generative-UI format lose their interactive components (toggles, forms, entity
-cards) and keep ChatGPT's own Markdown for them, including SVG drawings as fenced code. A prompt whose
+cards) and keep ChatGPT's own Markdown for them. That Markdown was later measured leaving out drawings and
+computed parts without a trace; decision 024 restores or marks them. A prompt whose
 stream lacks the rendition costs one extra conversation read.
 
 Images are referenced by URL in the answer text, so Markdown viewers show them without `--images`.

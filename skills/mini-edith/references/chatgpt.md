@@ -43,6 +43,12 @@ A searched answer can show web images. Each is inline in the answer as `![title]
 <dir>`. Pick a fresh directory yourself unless the user named one; an existing file is refused unless
 `--force`, and a failed image exits 1 with its reason while the rest still save.
 
+An answer can also hold drawings, such as mockups and diagrams. `[drawing, image <n>: <title>]` marks each at
+its place, and `--images <dir>` saves it as `image-<n>.svg`; under `--json` its `url` is the whole SVG as a
+`data:` URL, so prefer `--images` over reading that. `[not shown here: …]` names what mini-edith could not rebuild
+after the paragraph above it, such as sliders, charts, or icons: tell the user it exists on the ChatGPT page
+instead of guessing what it showed.
+
 Use `--no-search` only when the user explicitly wants a model-only answer. Use `--archive` only when the user
 asks to archive the conversation the turn landed in; archive failure does not discard an otherwise valid
 answer. A prompt with no `--continue` starts a new thread, so an earlier answer never becomes hidden context

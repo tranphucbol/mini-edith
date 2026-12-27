@@ -8,6 +8,7 @@ import type {
   ChatGptSearchResult,
 } from "./delta.ts";
 import { messageText } from "./delta.ts";
+import { hasLostParts, lostParts, type LostPlace } from "./drawings.ts";
 
 /**
  * Renders a reassembled answer into text a reader can trust, by resolving the citation sentinels the
@@ -38,7 +39,7 @@ const sentinelPattern = /[\ue200-\ue206][^\ue200-\ue206]*(?:[\ue200-\ue206][^\ue
  * turn and position rather than by name, so it carries nothing a reader of the text can use. See
  * docs/decisions/020_chatgpt_file_upload.md.
  */
-const fileCitePattern = /[ \t]*<FileCite\b[^<>]*\/>/gu;
+const fileCitePattern = /(?<![ \t])[ \t]*<FileCite\b[^<>]*\/>/gu;
 
 /** A reference kind that is a marker rather than a citation, and carries nothing to show. */
 const strippedKinds = new Set(["sources_footnote", "hidden"]);
@@ -53,9 +54,9 @@ export interface ChatGptCitation {
   published?: string;
 }
 
-/** One image a searched answer showed, found by the model's image search. */
+/** One image an answer showed: found by the model's image search, or drawn in the answer itself. */
 export interface ChatGptImage {
-  /** The image itself, as OpenAI serves it. */
+  /** The image itself: as OpenAI serves it, or for a drawing its whole SVG file as a `data:` URL. */
   url: string;
   title?: string;
   /** The page the image was found on. */
@@ -64,6 +65,8 @@ export interface ChatGptImage {
   height?: number;
   /** The image search that found it. */
   query?: string;
+  /** Set only on an SVG that `drawings.ts` rebuilt, so nothing ChatGPT sends as a URL is ever taken for one. */
+  drawing?: true;
 }
 
 export interface ChatGptAnswer {
@@ -71,7 +74,7 @@ export interface ChatGptAnswer {
   answer: string;
   /** One entry per distinct cited source, in first-cited order. */
   citations: ChatGptCitation[];
-  /** The images the answer showed, in answer order, each also drawn in `answer` as a Markdown image. */
+  /** The images the answer showed, in answer order, each also named in `answer` at its place. */
   images: ChatGptImage[];
 }
 
@@ -203,10 +206,13 @@ function inlineLink(reference: ChatGptContentReference): string {
  * so every bound is clamped. Splices are applied in descending `start_idx` order, because replacing an
  * earlier span first invalidates every later offset.
  */
-export function resolveCitations(envelope: ChatGptMessageEnvelope | undefined): ChatGptAnswer {
+export function resolveCitations(
+  envelope: ChatGptMessageEnvelope | undefined,
+  onWarning?: (reason: string) => void,
+): ChatGptAnswer {
   const fallback = envelope?.message?.metadata?.model_dil_v2?.fallbackMarkdown;
   if (envelope?.message && typeof fallback === "string" && fallback.trim() !== "") {
-    return renderGenUi(envelope.message, fallback);
+    return renderGenUi(envelope.message, fallback, onWarning);
   }
 
   const text = envelope ? messageText(envelope) : "";
@@ -254,7 +260,9 @@ export function resolveCitations(envelope: ChatGptMessageEnvelope | undefined): 
 
 /** Removes what is still unreadable once every reference has been resolved. */
 function removeLeftovers(answer: string): string {
-  return answer.replace(sentinelPattern, "").replace(fileCitePattern, "");
+  // Nothing past the last closer can match, and trying costs a scan to the end from every opener there.
+  const end = answer.lastIndexOf(sentinelEnd) + 1;
+  return (answer.slice(0, end).replace(sentinelPattern, "") + answer.slice(end)).replace(fileCitePattern, "");
 }
 
 /** Matches one complete sentinel span, capturing its kind and its separated fields. */
@@ -355,15 +363,19 @@ function entityName(field: string | undefined): string {
  * category and a name; and `image_group` naming the images, either by search query or, measured
  * December 13, 2026, by image reference in `image_refs`. The images and the cited sources sit in the
  * resolved components of `componentResults`.
+ *
+ * The rendition leaves out what the page draws or computes itself. `drawings.ts` finds those parts in
+ * the markup, and they are added here as paragraphs of their own between its blocks, so taking those
+ * paragraphs out again gives the rendition back unchanged.
  */
-function renderGenUi(message: ChatGptMessage, fallback: string): ChatGptAnswer {
+function renderGenUi(message: ChatGptMessage, fallback: string, onWarning?: (reason: string) => void): ChatGptAnswer {
   const numbers = new CitationNumbers();
   const components = resolvedComponents(message);
   const sources = citedSources(message, components);
   const available = components.flatMap((result) => result.state?.images ?? []);
   const images: ChatGptImage[] = [];
 
-  const rendered = fallback.replace(spanPattern, (_span, kind: string, rest: string) => {
+  const render = (_span: string, kind: string, rest: string): string => {
     const fields = rest.split(sentinelSeparator).slice(1);
     if (kind === "cite") {
       const refs = fields.join(" ").match(searchRefPattern) ?? [];
@@ -391,9 +403,43 @@ function renderGenUi(message: ChatGptMessage, fallback: string): ChatGptAnswer {
       return shown.map((image) => `![${image.title ?? ""}](${image.url})`).join("\n");
     }
     return "";
-  });
+  };
 
-  return { answer: removeLeftovers(rendered).trim(), citations: numbers.citations, images };
+  let lost: LostPlace[] = [];
+  try {
+    lost = lostParts(messageText({ message }), fallback);
+  } catch (error) {
+    // The answer itself is in hand, and it reads as it did before drawings were looked for.
+    onWarning?.(error instanceof Error ? error.message : String(error));
+  }
+
+  // Rendered in order around each place, because drawings and search images share one numbering.
+  let rendered = "";
+  let from = 0;
+  const added: { at: number; paragraph: string }[] = [];
+  for (const place of lost) {
+    const to = place.at ?? fallback.length;
+    rendered += removeLeftovers(fallback.slice(from, to).replace(spanPattern, render));
+    from = to;
+    const lines = place.drawings.map(({ svg, title, width, height }) => {
+      const url = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+      images.push({ url, title, width, height, drawing: true });
+      return `[drawing, image ${images.length}: ${title ?? ""}]`;
+    });
+    if (place.missing.length > 0) lines.push(`[not shown here: ${place.missing.join(", ")}]`);
+    if (place.at === undefined) lines.unshift("Also in this answer, at a place mini-edith could not determine:");
+    added.push({ at: rendered.length, paragraph: lines.join("\n\n") });
+  }
+  rendered += removeLeftovers(fallback.slice(from).replace(spanPattern, render));
+
+  const plain = rendered.trim();
+  const trimmed = rendered.length - rendered.trimStart().length;
+  const answer = added.reduceRight((text, { at, paragraph }) => {
+    const offset = Math.min(Math.max(at - trimmed, 0), plain.length);
+    const own = offset === plain.length ? `\n\n${paragraph}` : `${paragraph}\n\n`;
+    return text.slice(0, offset) + own + text.slice(offset);
+  }, plain);
+  return { answer, citations: numbers.citations, images };
 }
 
 /** Matches a generative-UI component name the plain answer text carries when no rendition came with it. */
@@ -404,7 +450,8 @@ export function lacksGenUiRendition(envelope: ChatGptMessageEnvelope | undefined
   if (!envelope?.message) return false;
   const fallback = envelope.message.metadata?.model_dil_v2?.fallbackMarkdown;
   if (typeof fallback === "string" && fallback.trim() !== "") return false;
-  return genUiMarkupPattern.test(messageText(envelope));
+  const text = messageText(envelope);
+  return genUiMarkupPattern.test(text) || hasLostParts(text);
 }
 
 /** Formats the sources block printed under an answer. Empty when nothing was cited. */
@@ -424,9 +471,10 @@ export function formatImages(images: readonly (ChatGptImage & { path?: string; e
   if (images.length === 0) return "";
   const lines = images.map((image, index) => {
     const size = image.width && image.height ? ` (${image.width}×${image.height})` : "";
+    const source = !image.drawing ? image.url : image.path ? "SVG drawing" : "SVG drawing; --images <dir> saves it";
     const page = image.page ? `\n    from ${image.page}` : "";
     const saved = image.path ? `\n    saved to ${image.path}` : image.error ? `\n    not saved: ${image.error}` : "";
-    return `[${index + 1}] ${image.title ?? image.query ?? ""}${size}\n    ${image.url}${page}${saved}`;
+    return `[${index + 1}] ${image.title ?? image.query ?? ""}${size}\n    ${source}${page}${saved}`;
   });
   return `Images:\n${lines.join("\n")}`;
 }

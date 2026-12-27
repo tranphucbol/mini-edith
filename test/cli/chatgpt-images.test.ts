@@ -49,6 +49,22 @@ describe("ChatGPT answer image saving", () => {
     expect(saved[1].path).toBe("image-2.jpg");
   });
 
+  test("writes a drawing from its own data without downloading, and trusts no other data URL", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "mini-edith-images-"));
+    const url = `data:image/svg+xml;base64,${Buffer.from("<svg/>").toString("base64")}`;
+    const saved = await saveImages([images[0], { url, title: "Drawn", drawing: true }, { url }], {
+      dir: ".",
+      cwd,
+      force: false,
+      prefix: "turn-1-image-",
+      download: downloader({ [url]: new Error("refused") }),
+    });
+
+    expect(saved.map((image) => image.path)).toEqual(["turn-1-image-1.jpg", "turn-1-image-2.svg", undefined]);
+    expect(saved[2].error).toBe("refused");
+    expect(await readFile(join(cwd, "turn-1-image-2.svg"), "utf8")).toBe("<svg/>");
+  });
+
   test("refuses to overwrite an existing file unless forced", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "mini-edith-images-"));
     await writeFile(join(cwd, "image-1.jpg"), "mine");

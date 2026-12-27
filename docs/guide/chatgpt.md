@@ -103,10 +103,26 @@ how `prompt --async` gets them. An existing file is refused unless `--force` is 
 its row with the reason, the rest still save, and the command exits 1.
 
 The images are fetched from `https://images.openai.com/static-rsc-…` only, without any ChatGPT cookie or
-token, following no redirect, and only when the reply is an image under 32 MiB. Long answers ChatGPT stores
-in its newer interactive format are read from ChatGPT's own Markdown version of the answer, so interactive
-parts such as toggles and forms are not reproduced. See
+token, following no redirect, and only when the reply is an image under 32 MiB. See
 [decision 023](../decisions/023_chatgpt_answer_images.md).
+
+### Drawings in an answer
+
+ChatGPT can draw in an answer, such as a mockup or a diagram. mini-edith rebuilds each drawing as an SVG file.
+It is numbered with the answer's other images, `[drawing, image 1: <title>]` marks its place in the text,
+and `--images <dir>` saves it as `image-1.svg`, or `turn-1-image-1.svg` from `read`. Under `--json` its
+`url` is the whole file as a `data:` URL and `drawing` is `true`. A drawing that depends on a control in the
+answer is shown as the page first shows it, and its title says so.
+
+What mini-edith cannot rebuild leaves a marker, `[not shown here: …]`, that names it: sliders, checkboxes, and other
+controls, charts built from boxes, colour swatches, icons, or a drawing that uses something mini-edith does not
+draw, with the reason.
+
+Drawings and markers are paragraphs of their own, after the paragraph, table, or list they belong to. Anything
+whose place in the text is unclear is listed at the end of the answer, under a line saying so.
+
+A saved SVG holds only shapes, text, and colours: no script, no link, and nothing loaded from elsewhere. See
+[decision 024](../decisions/024_chatgpt_answer_drawings.md).
 
 A prompt with no `--continue` starts a new conversation, so a previous answer never becomes hidden context.
 `--continue` appends the next prompt to the daemon's most recently answered conversation instead, and

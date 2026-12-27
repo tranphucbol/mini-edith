@@ -6,7 +6,10 @@
   signed-in account. Never include credentials, OTPs, personal data, or production output that may contain secrets.
 - **Nothing is deleted remotely.** `--archive` archives a ChatGPT conversation; no command deletes one.
 - **Local writes are named by you.** `mini-edith chatgpt image` writes one file, at `--out`; `--images <dir>` writes
-  an answer's images inside that directory only. An existing file is refused unless `--force` is given.
+  an answer's images and drawings inside that directory only. An existing file is refused unless `--force` is given.
+- **A saved drawing cannot run or load anything.** mini-edith writes its SVG file from a fixed list of shapes, text, and
+  colours, with no script and no outside reference. See
+  [decision 024](../decisions/024_chatgpt_answer_drawings.md).
 - **Answer images are fetched without a credential,** only from `https://images.openai.com/static-rsc-…`, following
   no redirect. See [decision 023](../decisions/023_chatgpt_answer_images.md).
 - **Importing a session needs `--confirm`,** because it asks macOS to unlock another browser's Keychain item and

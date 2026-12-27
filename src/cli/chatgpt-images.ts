@@ -16,6 +16,7 @@ const extensions: Readonly<Record<string, string>> = {
   "image/webp": "webp",
   "image/gif": "gif",
   "image/avif": "avif",
+  "image/svg+xml": "svg",
 };
 
 /**
@@ -28,9 +29,10 @@ export async function checkImageDirectory(dir: string, cwd: string): Promise<voi
 }
 
 /**
- * Downloads each image into `dir` as `<prefix><n>.<ext>`, one at a time, creating the directory first. A
- * failed image keeps its row with an `error` and the rest still download. An existing file is refused
- * unless `force`, and a failed write leaves no partial file.
+ * Writes each image into `dir` as `<prefix><n>.<ext>`, one at a time, creating the directory first. A
+ * drawing is already in hand and becomes a `.svg` file; every other image is downloaded. A failed image
+ * keeps its row with an `error` and the rest are still saved. An existing file is refused unless `force`,
+ * and a failed write leaves no partial file.
  */
 export async function saveImages(
   images: readonly ChatGptImage[],
@@ -50,7 +52,9 @@ export async function saveImages(
   const saved: SavedImage[] = [];
   for (const [index, image] of images.entries()) {
     try {
-      const { mimeType, bytes } = await download(image.url, options.imageOptions ?? {});
+      const { mimeType, bytes } = image.drawing
+        ? drawingFile(image.url)
+        : await download(image.url, options.imageOptions ?? {});
       const name = `${options.prefix}${index + 1}.${extensions[mimeType] ?? "img"}`;
       const shownAs = join(options.dir, name);
       await writeStreamToFile(join(absolute, name), once(bytes), options.force, shownAs);
@@ -60,6 +64,13 @@ export async function saveImages(
     }
   }
   return saved;
+}
+
+/** The file inside a drawing's `data:` URL, which `services/chatgpt/citations.ts` wrote. */
+function drawingFile(url: string): { mimeType: string; bytes: Uint8Array } {
+  const prefix = "data:image/svg+xml;base64,";
+  if (!url.startsWith(prefix)) throw new Error("The drawing is not an SVG data URL");
+  return { mimeType: "image/svg+xml", bytes: Buffer.from(url.slice(prefix.length), "base64") };
 }
 
 async function* once(bytes: Uint8Array): AsyncIterable<Uint8Array> {

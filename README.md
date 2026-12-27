@@ -36,7 +36,7 @@ mini-edith chatgpt prompt "hello"
 ## What it does
 
 - Prompt ChatGPT with web search on and its citations resolved to a `Sources:` block.
-- Generate images through ChatGPT, and save the images a searched answer shows.
+- Generate images through ChatGPT, and save the images and drawings an answer shows.
 - Prompt Gemini with a chosen model, and require a Search-grounded answer with `--search`.
 - Attach files with `--file`, continue a thread with `--continue`, and keep several apart with `--session <name>`.
 - List and read conversations, including ones you started in the browser.

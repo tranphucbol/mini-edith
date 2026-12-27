@@ -46,6 +46,8 @@ alias for an import that leaves the current directory's subtree, and `./` within
 - `src/browser/{chatgpt,gemini}.ts`: the held profile, composer driving, and in-page reads
 - `src/browser/chatgpt-clearance.ts`: the plain, unautomated window for Cloudflare and Google sign-in
 - `src/services/{chatgpt,gemini}/`: socket protocol, daemon, client, launcher, and pure parsers
+- `src/services/chatgpt/{drawings,markup,template-expression,drawing-svg}.ts`: finds the drawings ChatGPT's Markdown
+  leaves out, evaluates their templates without `eval`, and writes allowlisted SVG files (decision 024)
 - `src/services/assistant/`: named sessions, prompt jobs, and the job wait shared by both areas
 - `src/core/session/`: the cross-process lock, the Keychain read, and the Chromium cookie import
 - `src/core/{config,data-root,settings,debug,debug-file,errors,version}.ts` and `src/output.ts`
