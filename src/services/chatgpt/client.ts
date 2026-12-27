@@ -1,6 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { MiniEdithError } from "@/core/errors.ts";
-import type { JobSummary } from "@/services/assistant/jobs.ts";
+import { maybeSentWarning, type JobSummary } from "@/services/assistant/jobs.ts";
 import { waitForJob, type WaitForJobOptions } from "@/services/assistant/wait.ts";
 import {
   decodeFrames,
@@ -55,6 +55,7 @@ export interface ChatGptClientOptions {
  */
 export function requestChatGpt(request: ChatGptRequest, options: ChatGptClientOptions): Promise<ChatGptReply> {
   const budget = replyBudgetMs(request, options.timeoutMs);
+  const unsure = isTurn(request) || request.kind === "submit" ? ` ${maybeSentWarning("chatgpt")}` : "";
   const open = options.connect ?? ((path: string) => connect(path));
   return new Promise<ChatGptReply>((resolve, reject) => {
     const socket = open(options.socketPath);
@@ -68,7 +69,10 @@ export function requestChatGpt(request: ChatGptRequest, options: ChatGptClientOp
       outcome();
     };
     const timer = setTimeout(
-      () => finish(() => reject(new Error(`The ChatGPT daemon did not reply within ${Math.round(budget / 1000)}s.`))),
+      () =>
+        finish(() =>
+          reject(new Error(`The ChatGPT daemon did not reply within ${Math.round(budget / 1000)}s.${unsure}`)),
+        ),
       budget,
     );
     socket.setEncoding("utf8");
@@ -79,16 +83,16 @@ export function requestChatGpt(request: ChatGptRequest, options: ChatGptClientOp
       try {
         decoded = decodeFrames(buffer);
       } catch (error) {
-        finish(() => reject(error instanceof Error ? error : new Error(String(error))));
+        finish(() => reject(new Error(`${error instanceof Error ? error.message : String(error)}.${unsure}`)));
         return;
       }
       buffer = decoded.rest;
       const first = decoded.frames[0];
       if (first !== undefined) finish(() => resolve(first as ChatGptReply));
     });
-    socket.on("error", (error: NodeJS.ErrnoException) => finish(() => reject(unreachable(error))));
+    socket.on("error", (error: NodeJS.ErrnoException) => finish(() => reject(unreachable(error, unsure))));
     socket.on("close", () =>
-      finish(() => reject(new Error("The ChatGPT daemon closed the connection before replying."))),
+      finish(() => reject(new Error(`The ChatGPT daemon closed the connection before replying.${unsure}`))),
     );
   });
 }
@@ -160,7 +164,7 @@ export function waitForChatGptJob(id: string, options: ChatGptWaitOptions): Prom
 }
 
 /** Turns the two ways a missing daemon shows up into the one instruction that fixes both. */
-function unreachable(error: NodeJS.ErrnoException): Error {
+function unreachable(error: NodeJS.ErrnoException, unsure: string): Error {
   if (error.code === "ENOENT" || error.code === "ECONNREFUSED") {
     return new MiniEdithError(
       "CHATGPT_NOT_RUNNING",
@@ -168,5 +172,5 @@ function unreachable(error: NodeJS.ErrnoException): Error {
       { area: "chatgpt", cause: error },
     );
   }
-  return error;
+  return unsure === "" ? error : new Error(`${error.message}.${unsure}`, { cause: error });
 }

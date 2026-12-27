@@ -45,7 +45,7 @@ export const lostJobMessage = "the daemon stopped before this turn finished";
 
 /** For an error after which nobody can tell whether the turn's prompt left the browser. */
 export function maybeSentWarning(area: JobArea): string {
-  return `The prompt may have been sent; check ${areaTitles[area]} before rerunning it.`;
+  return `The prompt may have been sent; look for it with \`mini-edith ${area} list\` before sending it again.`;
 }
 
 export interface JobError {

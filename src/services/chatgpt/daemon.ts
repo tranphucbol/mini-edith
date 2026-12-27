@@ -1,5 +1,6 @@
 import { chmod, unlink } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
+import { mayHaveBeenSent } from "@/browser/chatgpt.ts";
 import { failureReason, type Logger } from "@/core/debug.ts";
 import { MiniEdithError } from "@/core/errors.ts";
 import {
@@ -385,7 +386,11 @@ export class ChatGptDaemon {
     try {
       if (request.kind === "prompt") return await this.answer(request, progress);
       const { data, ...rest } = await this.generate(request, progress);
-      const path = await this.store.writeArtifact(id, imageExtension(rest.mimeType), Buffer.from(data, "base64"));
+      const path = await this.store
+        .writeArtifact(id, imageExtension(rest.mimeType), Buffer.from(data, "base64"))
+        .catch((error: unknown) => {
+          throw mayHaveBeenSent(error, rest.conversationId);
+        });
       return { ...rest, path };
     } catch (error) {
       // The caller reads the message from the job, but a detached daemon's log is the only record that
@@ -494,8 +499,8 @@ export class ChatGptDaemon {
       });
       const stream = applyStream(turn.raw);
       const envelope = selectAnswer(stream);
-      if (!envelope) throw new Error("ChatGPT streamed no assistant message. Rerun with --debug to see the turn.");
       const conversation = conversationId(stream) ?? turn.conversation;
+      if (!envelope) throw mayHaveBeenSent("ChatGPT streamed no assistant message.", conversation);
       const resolved = resolveCitations(await this.withRendition(envelope, conversation), this.warnDrawings);
       // Bound only on success, and kept even if a later turn lands on an unreachable thread: the `open`
       // guard already fails that turn loudly and names the rebind, so retention costs nothing.

@@ -24,6 +24,7 @@ import {
   submitMethods,
   submitRefusedMessage,
   tapTurnStream,
+  type AskOptions,
   type ChatGptContextLauncher,
 } from "@/browser/chatgpt.ts";
 import type { Config } from "@/core/config.ts";
@@ -537,6 +538,10 @@ function fakeAskContext(options: {
     mentionHoldsEnter?: boolean;
     /** Nothing sends at all, so every submit attempt leaves the prompt sitting in the composer. */
     refuses?: boolean;
+    /** The window goes away while the submit is being checked. */
+    windowCloses?: boolean;
+    /** The request leaves the page and no response ever comes. */
+    neverAnswers?: boolean;
     /** An open mention list that Escape does not close: Enter puts this entry in place of the mention. */
     enterPicks?: string;
     /** The entry goes in as a pill, which `innerText` shows and the composer's own text does not. */
@@ -671,6 +676,7 @@ function fakeAskContext(options: {
       postData: () => JSON.stringify(options.requestBody(sentText ?? "", attached)),
     };
     handlers.get("request")?.(request);
+    if (options.submit?.neverAnswers) return;
     setTimeout(() => {
       const response = {
         request: () => request,
@@ -745,7 +751,9 @@ function fakeAskContext(options: {
     },
     url: () => currentUrl,
     waitForLoadState: async () => undefined,
-    waitForTimeout: async () => undefined,
+    waitForTimeout: async () => {
+      if (options.submit?.windowCloses) throw new Error("page.waitForTimeout: Target page has been closed");
+    },
     locator: (selector: string) => {
       locatorCalls.push(selector);
       if (selector.includes("data-composer-attachments")) return tileLocator;
@@ -1381,14 +1389,15 @@ describe("chatgpt browser turns", () => {
   });
 
   /** Said once a submit was attempted: the page may act on it after mini-edith's last look. */
-  const unsure = "The prompt may have been sent, and the composer was cleared. Check ChatGPT before rerunning it.";
+  const unsure = "The prompt may have been sent; look for it with `mini-edith chatgpt list` before sending it again.";
 
   test("a prompt an attempt changed is not tried again", async () => {
     // Enter picked an entry from the mention list, and the retry used to send what that left.
     const { failure, composerActions } = await refusedTurn("ask @name", {
       submit: { sendButton: "missing", enterPicks: "@Canvas" },
     });
-    expect(failure.message).toContain("they first differ on line 1. " + unsure);
+    expect(failure.message).toContain("they first differ on line 1. The composer was cleared. ");
+    expect(failure.message).toEndWith(unsure);
     expect(failure.message).not.toContain("Nothing was sent");
     expect(composerActions.filter((action) => action === "click:send")).toHaveLength(1);
     expect(composerActions).not.toContain("key:ControlOrMeta+Enter");
@@ -1414,9 +1423,8 @@ describe("chatgpt browser turns", () => {
       { submit: { sendButton: "waits" } },
       { timeoutMs: 300 },
     );
-    expect(failure.message).toContain(
-      `The turn's timeout passed without a sign that ChatGPT took the prompt. ${unsure}`,
-    );
+    expect(failure.message).toContain("The turn's timeout passed without a sign that ChatGPT took the prompt. ");
+    expect(failure.message).toEndWith(unsure);
     expect(sendTimeouts).toHaveLength(1);
     expect(sendTimeouts[0]).toBeLessThanOrEqual(300);
     expect(composerActions).not.toContain("key:Enter");
@@ -1450,6 +1458,59 @@ describe("chatgpt browser turns", () => {
       expect(composerActions.filter((action) => /^paste|^click:send/.test(action))).toEqual([]);
     });
   }
+
+  const body = (text: string, hints: string[] = [], extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    messages: [{ content: { parts: [text] }, metadata: { system_hints: hints } }],
+    ...extra,
+  });
+  const afterSending: [string, Parameters<typeof fakeAskContext>[0], AskOptions, string][] = [
+    ["no attempt is taken", { requestBody: echo, submit: { refuses: true } }, { search: false }, submitRefusedMessage],
+    [
+      "the window closes",
+      { requestBody: echo, submit: { refuses: true, windowCloses: true } },
+      { search: false },
+      "Target page has been closed.",
+    ],
+    [
+      "no answer comes",
+      { requestBody: echo, submit: { neverAnswers: true } },
+      { search: false, timeoutMs: 50 },
+      "ChatGPT did not answer within 0s.",
+    ],
+    ["the search hint is missing", { requestBody: echo }, { search: true }, "check the Web search control."],
+    ["the prompt was cut", { requestBody: (text) => body(text.slice(0, 5)) }, { search: false }, "wrong question: "],
+    [
+      "it went to another conversation",
+      { requestBody: (text) => body(text, [], { conversation_id: "other" }) },
+      { search: false, conversation: "wanted" },
+      "to conversation other, not the requested wanted.",
+    ],
+    [
+      "a file is missing",
+      { requestBody: (text) => body(text) },
+      { search: false, files: [alpha] },
+      "file alpha.md was not attached.",
+    ],
+  ];
+  for (const [name, options, turn, reason] of afterSending) {
+    test(`an error after the click says that the prompt may have been sent, when ${name}`, async () => {
+      const fixture = await askHarness(options);
+      const failure = await fixture.browser.ask("a longer question", turn).catch((error: unknown) => error);
+      expect((failure as Error).message).toContain(reason);
+      expect((failure as Error).message).toEndWith(unsure);
+      expect((failure as Error).message).not.toMatch(/rerun/i);
+    });
+  }
+
+  test("a turn that fails before the click, after one that failed later, is not said to be sent", async () => {
+    const fixture = await askHarness({ requestBody: echo, submit: { refuses: true }, upload: { registerStatus: 413 } });
+    await expect(fixture.browser.ask("first", { search: false })).rejects.toThrow(unsure);
+    const failure = await fixture.browser
+      .ask("second", { search: false, files: [alpha] })
+      .catch((error: unknown) => error);
+    expect((failure as Error).message).toContain("ChatGPT refused the upload");
+    expect((failure as Error).message).not.toContain("may have been sent");
+  });
 
   test("a prompt that arrived only in part is an error, not an answer", async () => {
     // Models the fragmentation directly: only the first line reaches the body.

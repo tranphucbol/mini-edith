@@ -72,7 +72,8 @@ running: read it later instead of sending the prompt again. A failed job exits 1
 
 `jobs` lists the recent jobs, newest first, and `cancel <id>` removes one that has not started. A job queued
 or running when the daemon stopped is `lost`; if its error, or that of a wait the stop cut short, says that the
-prompt may have been sent, check ChatGPT before sending it again. `stop` refuses while a turn runs;
+prompt may have been sent, check ChatGPT before sending it again. The same goes for every other error that says so;
+it names the `list` or `read` command to look with. `stop` refuses while a turn runs;
 `stop --force` stops anyway and cancels the queue.
 
 ## Attaching files

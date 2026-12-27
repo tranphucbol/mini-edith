@@ -372,7 +372,7 @@ describe("Gemini client", () => {
 
       expect((error as Error).message).toBe(
         "The Gemini daemon did not reply within 0s. " +
-          "The prompt may have been sent; check Gemini before rerunning it.",
+          "The prompt may have been sent; look for it with `mini-edith gemini list` before sending it again.",
       );
     });
   });
@@ -387,8 +387,8 @@ describe("Gemini client", () => {
         () => "answered",
         (error: Error) => error.message,
       );
-    const submit = { kind: "submit", version: geminiProtocolVersion, caller: "cli", job: prompt("hi") } as const;
-    const warning = "The prompt may have been sent; check Gemini before rerunning it.";
+    const submit = { kind: "submit", version: geminiProtocolVersion, job: prompt("hi") } as const;
+    const warning = "The prompt may have been sent; look for it with `mini-edith gemini list` before sending it again.";
     const closed = "The Gemini daemon closed the connection before replying.";
     try {
       expect(await failed(prompt("hi"))).toBe(`${closed} ${warning}`);
@@ -544,7 +544,7 @@ describe("Gemini daemon jobs", () => {
     expect(await waiting).toMatchObject({
       code: "GEMINI_NOT_RUNNING",
       message:
-        "The prompt may have been sent; check Gemini before rerunning it. " +
+        "The prompt may have been sent; look for it with `mini-edith gemini list` before sending it again. " +
         "mini-edith gemini serve is not running. Start it with: mini-edith gemini serve",
     });
   });

@@ -221,7 +221,7 @@ describe("AssistantJobs", () => {
           conversation: "c_1",
           finishedAt: "2026-11-14T01:00:00.000Z",
           error: {
-            message: `${lostJobMessage}. The prompt may have been sent; check Gemini before rerunning it.`,
+            message: `${lostJobMessage}. The prompt may have been sent; look for it with \`mini-edith gemini list\` before sending it again.`,
             code: "UPSTREAM_ERROR",
           },
         }),
@@ -305,7 +305,8 @@ describe("waitForJob", () => {
         sleep: async () => undefined,
       }).catch((caught: unknown) => caught as MiniEdithError);
     };
-    const warning = "The prompt may have been sent; check ChatGPT before rerunning it.";
+    const warning =
+      "The prompt may have been sent; look for it with `mini-edith chatgpt list` before sending it again.";
     expect(await waitThrough(new MiniEdithError("CHATGPT_NOT_RUNNING", "Start it."))).toMatchObject({
       code: "CHATGPT_NOT_RUNNING",
       message: `${warning} Start it.`,

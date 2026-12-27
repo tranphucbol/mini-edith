@@ -486,6 +486,30 @@ describe("chatgpt image turns", () => {
     expect(fixture.paths).toEqual([]);
   });
 
+  const afterSending: [string, Parameters<typeof imageHarness>[0], { maxBytes?: number; conversation?: string }][] = [
+    ["the image hint is missing", { requestBody: imageRequest({ hints: ["search"] }) }, {}],
+    [
+      "it went to another conversation",
+      { requestBody: imageRequest({ conversation: "other" }) },
+      { conversation: "a" },
+    ],
+    ["the stream names no conversation", { requestBody: imageRequest(), responseBody: () => "data: [DONE]\n" }, {}],
+    ["the image is too large", { requestBody: imageRequest() }, { maxBytes: 1_000 }],
+    ["the image arrives short", { requestBody: imageRequest(), download: () => new Uint8Array(4) }, {}],
+  ];
+  for (const [name, options, turn] of afterSending) {
+    test(`an error after the click says that the prompt may have been sent, when ${name}`, async () => {
+      const { browser } = await imageHarness(options);
+      const failure = await browser
+        .askForImage("a crane", { maxBytes: 4_000_000, stream: realStream, ...turn })
+        .catch((error: unknown) => error);
+      expect((failure as Error).message).toEndWith(
+        " The prompt may have been sent; look for it with `mini-edith chatgpt list` before sending it again.",
+      );
+      expect((failure as Error).message).not.toMatch(/rerun/i);
+    });
+  }
+
   test("polls until a ready image appears rather than treating an empty library as a failure", async () => {
     const fixture = await imageHarness({
       requestBody: imageRequest(),

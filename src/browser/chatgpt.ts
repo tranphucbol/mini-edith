@@ -163,12 +163,7 @@ export async function tapTurnStream(cdp: CDPSession, timeoutMs: number): Promise
     if (!ended || streaming) return;
     const body = buffered + pending.join("");
     if (ended.failed !== undefined && !body.includes(streamDoneMarker)) {
-      fail?.(
-        new Error(
-          `ChatGPT's answer stream ended before it finished (${ended.failed}). Rerun the prompt; ` +
-            "rerun with --debug if it keeps happening.",
-        ),
-      );
+      fail?.(new Error(`ChatGPT's answer stream ended before it finished (${ended.failed}).`));
       return;
     }
     finish?.(body);
@@ -457,8 +452,19 @@ export type SubmitMethod = (typeof submitMethods)[number];
 
 /** Said when every submit attempt left the prompt in the composer, instead of waiting out the turn. */
 export const submitRefusedMessage =
-  "The prompt was typed but ChatGPT did not accept it: the send button and Enter both left it in the composer. " +
-  "Rerun the prompt; if it keeps happening, rerun with --debug and check the ChatGPT window.";
+  "The prompt was typed but ChatGPT did not accept it: the send button and Enter both left it in the composer.";
+
+/** Adds to an error raised once a submit was attempted that sending the prompt again could ask it twice. */
+export function mayHaveBeenSent(error: unknown, conversation?: string): MiniEdithError {
+  const reason = error instanceof Error ? error.message : String(error);
+  const command = conversation === undefined ? "list" : `read ${conversation}`;
+  return new MiniEdithError(
+    error instanceof MiniEdithError ? error.code : "UPSTREAM_ERROR",
+    `${reason.trimEnd().replace(/([^.!?])$/, "$1.")} The prompt may have been sent; ` +
+      `look for it with \`mini-edith chatgpt ${command}\` before sending it again.`,
+    { area: "chatgpt", cause: error },
+  );
+}
 
 /** What the page looked like around a submit, reduced to fields a log record may carry. */
 interface ComposerState {
@@ -796,11 +802,11 @@ export function missingAttachments(expected: readonly string[], sent: readonly s
   for (const name of expected) {
     let index = remaining.indexOf(name);
     if (index < 0) index = remaining.findIndex((candidate) => attachmentNameMatches(name, candidate));
-    if (index < 0) return `file ${name} was not attached. Rerun with --debug to see the turn.`;
+    if (index < 0) return `file ${name} was not attached.`;
     remaining.splice(index, 1);
   }
   if (remaining.length > 0) {
-    return `ChatGPT sent attachments that were not asked for: ${remaining.join(", ")}. Rerun with --debug to see the turn.`;
+    return `ChatGPT sent attachments that were not asked for: ${remaining.join(", ")}.`;
   }
   return undefined;
 }
@@ -848,6 +854,8 @@ export class ChatGptBrowser {
   private retained: BrowserContext | undefined;
   /** True while the profile is lent to a plain window, so `status` answers without waiting it out. */
   private clearing = false;
+  /** Whether the current turn got as far as a submit attempt; the daemon runs one turn at a time. */
+  private submitAttempted = false;
 
   constructor(
     private readonly config: Config,
@@ -1227,6 +1235,20 @@ export class ChatGptBrowser {
    * resolves at stream completion, which is exactly the boundary a single-shot command wants.
    */
   async ask(prompt: string, options: AskOptions): Promise<ChatGptTurn> {
+    return this.markingSent(() => this.sendPrompt(prompt, options));
+  }
+
+  /** Runs one turn, whose errors say from the first submit attempt on that the prompt may have been sent. */
+  private async markingSent<T>(turn: () => Promise<T>): Promise<T> {
+    this.submitAttempted = false;
+    try {
+      return await turn();
+    } catch (error) {
+      throw this.submitAttempted ? mayHaveBeenSent(error) : error;
+    }
+  }
+
+  private async sendPrompt(prompt: string, options: AskOptions): Promise<ChatGptTurn> {
     await this.settled();
     const page = this.requirePage();
     const context = this.requireContext();
@@ -1269,7 +1291,7 @@ export class ChatGptBrowser {
       // asked for would simply be absent, and nothing would say why.
       throw new Error(
         "ChatGPT accepted the prompt without the web-search hint, so the answer would carry no citations. " +
-          "The composer's tools menu has probably changed; rerun with --debug and check the Web search control.",
+          "The composer's tools menu has probably changed; check the Web search control.",
       );
     }
     const loss = promptLoss(prompt, sent.prompt);
@@ -1279,8 +1301,7 @@ export class ChatGptBrowser {
       // exactly that, sending line one as its own turn and streaming the rest away unread. Any future
       // change to how the composer accepts text fails here instead of quietly changing the question.
       throw new Error(
-        `ChatGPT received only part of the prompt, so the answer would address the wrong question: ` +
-          `${loss}. Rerun with --debug to see the turn.`,
+        `ChatGPT received only part of the prompt, so the answer would address the wrong question: ` + `${loss}.`,
       );
     }
     if (options.conversation !== undefined && sent.conversation !== options.conversation) {
@@ -1288,7 +1309,7 @@ export class ChatGptBrowser {
       // composer landed on the right page but the send itself attached to a different thread.
       throw new Error(
         `ChatGPT sent this turn to conversation ${sent.conversation ?? "(none)"}, not the requested ` +
-          `${options.conversation}. Rerun with --debug to see the turn.`,
+          `${options.conversation}.`,
       );
     }
     return {
@@ -1312,6 +1333,10 @@ export class ChatGptBrowser {
    * the library endpoint the page itself calls — and `ask()`'s callers inherit none of it.
    */
   async askForImage(prompt: string, options: ImageOptions): Promise<ChatGptImageTurn> {
+    return this.markingSent(() => this.sendImagePrompt(prompt, options));
+  }
+
+  private async sendImagePrompt(prompt: string, options: ImageOptions): Promise<ChatGptImageTurn> {
     await this.settled();
     const page = this.requirePage();
     const context = this.requireContext();
@@ -1356,21 +1381,20 @@ export class ChatGptBrowser {
     const loss = promptLoss(prompt, sent.prompt);
     if (loss !== undefined) {
       throw new Error(
-        `ChatGPT received only part of the prompt, so the image would depict the wrong thing: ` +
-          `${loss}. Rerun with --debug to see the turn.`,
+        `ChatGPT received only part of the prompt, so the image would depict the wrong thing: ` + `${loss}.`,
       );
     }
     if (options.conversation !== undefined && sent.conversation !== options.conversation) {
       throw new Error(
         `ChatGPT sent this turn to conversation ${sent.conversation ?? "(none)"}, not the requested ` +
-          `${options.conversation}. Rerun with --debug to see the turn.`,
+          `${options.conversation}.`,
       );
     }
     // A turn opening a new thread carries no `conversation_id` in its request body, so the stream is
     // the only place its id appears before the image can be asked for.
     const conversation = sent.conversation ?? options.stream.conversation(raw);
     if (conversation === undefined) {
-      throw new Error("ChatGPT did not report which conversation the image turn opened. Rerun with --debug.");
+      throw new Error("ChatGPT did not report which conversation the image turn opened.");
     }
 
     const found = await this.awaitImage(conversation, baseline, startedAt + timeoutMs);
@@ -1734,7 +1758,6 @@ export class ChatGptBrowser {
               ? "The turn's timeout passed without a sign that ChatGPT took the prompt"
               : "The turn's timeout passed before the prompt could be sent",
             "Rerun with a longer --timeout.",
-            index > 0,
           );
         }
         const tiles = await page.locator(attachmentTileSelector).count();
@@ -1749,10 +1772,10 @@ export class ChatGptBrowser {
             page,
             `ChatGPT's composer did not take the prompt as given: ${mismatch}`,
             "Rerun the prompt; if it keeps happening, the ChatGPT page has changed.",
-            index > 0,
           );
         }
         let failure: string | undefined;
+        this.submitAttempted = true;
         try {
           await this.runSubmit(page, composer, method, deadline);
         } catch (error) {
@@ -2092,17 +2115,18 @@ export class ChatGptBrowser {
    * Clears the composer and builds the error for a turn mini-edith gives up on, saying whether the clear worked.
    *
    * Once a submit has been attempted, the page may still act on it after the last look, so the error then
-   * says that the prompt may have been sent, and does not advise a rerun.
+   * neither says that nothing was sent nor advises a rerun; `markingSent` adds what is known.
    */
-  private async refusal(page: Page, reason: string, advice: string, attempted = false): Promise<MiniEdithError> {
+  private async refusal(page: Page, reason: string, advice: string): Promise<MiniEdithError> {
     this.logger?.log({ level: "error", message: "chatgpt.submit withheld", fields: { reason } });
-    const cleared = await this.clearComposer(page).then(
-      () => ", and the composer was cleared",
-      () => ", but the composer could not be cleared",
+    const [joint, cleared] = await this.clearComposer(page).then(
+      () => ["and", "the composer was cleared"],
+      () => ["but", "the composer could not be cleared"],
     );
-    const sent = attempted ? "The prompt may have been sent" : "Nothing was sent";
-    const next = attempted ? "Check ChatGPT before rerunning it." : advice;
-    return new MiniEdithError("UPSTREAM_ERROR", `${reason}. ${sent}${cleared}. ${next} ${this.daemonLogHint()}`);
+    const outcome = this.submitAttempted
+      ? `${cleared.replace("the", "The")}.`
+      : `Nothing was sent, ${joint} ${cleared}. ${advice}`;
+    return new MiniEdithError("UPSTREAM_ERROR", `${reason}. ${outcome} ${this.daemonLogHint()}`);
   }
 
   /** Reads what the visible composer holds, or `undefined` when it cannot be read. */

@@ -17,9 +17,10 @@ holds exactly that prompt.
 - **Timeout.** Nothing is sent once `--timeout` has passed, and an attempt waits for the send button no longer
   than the time left. A prompt sent just before the end can still time out waiting for its answer.
 - **Refusal.** In each of these cases the composer is cleared, attached files included, and the turn fails with
-  an `UPSTREAM_ERROR`. Before the first attempt it says that nothing was sent. After one, the page may still act
-  on it, so the error says that the prompt may have been sent and to check ChatGPT before rerunning. A mismatch
-  gives the two lengths and the first line that differs, never the text itself.
+  an `UPSTREAM_ERROR`. Before the first attempt it says that nothing was sent. A mismatch gives the two lengths
+  and the first line that differs, never the text itself.
+- **After the first attempt.** Every error, up to a missing answer or an image that cannot be fetched, says that the
+  prompt may have been sent. It names the command that shows the conversation and never advises a rerun.
 - **Clearing.** A clear focuses the composer instead of clicking it and repeats until the composer is empty.
   When an earlier draft or file stays, the turn fails before the prompt is entered.
 

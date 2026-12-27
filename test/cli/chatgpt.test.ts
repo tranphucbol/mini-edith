@@ -1005,6 +1005,16 @@ describe("ChatGPT image against a running daemon", () => {
     });
   });
 
+  test("an image that cannot be written names the job that still holds it", async () => {
+    const out = join(await outPath(), "missing", "crane.png");
+    const { session } = fakeSession(turnStream());
+    await withDaemon(session, async (socketPath) => {
+      await expect(
+        runApplication(["chatgpt", "image", "a red crane", "--out", out], dependencies(atSocket(socketPath))),
+      ).rejects.toThrow(/The image was generated; write it with: mini-edith chatgpt job j_\w+ --out <file>$/);
+    });
+  });
+
   test("--force overwrites, and does not swallow the prompt text", async () => {
     // The `booleanOptions` entry this pins: without it, `--force` reads "a red crane" as its value and
     // the command reports a missing prompt instead of drawing one.

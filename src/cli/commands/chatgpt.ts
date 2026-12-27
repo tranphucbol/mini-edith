@@ -577,9 +577,18 @@ async function writeImage(
   const reply = settledReply("chatgpt", read.job);
   if (reply.kind !== "image") throw new Error(`Job ${read.job.id} answered a prompt and has no image to write`);
   if (read.imageData === undefined) throw new Error(`The image of job ${read.job.id} is no longer stored`);
-  await refuseExistingFile(out, force);
   const bytes = Buffer.from(read.imageData, "base64");
-  await writeFile(out, bytes);
+  try {
+    await refuseExistingFile(out, force);
+    await writeFile(out, bytes);
+  } catch (error) {
+    // The image exists, so sending its prompt again would generate a second one.
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)} The image was generated; ` +
+        `write it with: mini-edith chatgpt job ${read.job.id} --out <file>`,
+      { cause: error },
+    );
+  }
   if (bytes.length !== reply.bytes) {
     throw new Error(`${out} was written as ${bytes.length} bytes but ChatGPT reported ${reply.bytes}.`);
   }

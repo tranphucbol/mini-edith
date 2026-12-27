@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { mkdtemp, stat } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -589,8 +590,30 @@ describe("ChatGPT daemon", () => {
       const reply = await requestChatGpt(prompt("anything"), { socketPath });
 
       expect(reply.kind).toBe("error");
-      expect(reply).toMatchObject({ message: expect.stringContaining("streamed no assistant message") });
+      expect(reply).toMatchObject({
+        message:
+          "ChatGPT streamed no assistant message. The prompt may have been sent; " +
+          "look for it with `mini-edith chatgpt list` before sending it again.",
+      });
     });
+  });
+
+  test("says that a prompt whose reply never came may have been sent, but not a request that sends nothing", async () => {
+    const socketPath = join(await mkdtemp(join(tmpdir(), "mini-edith-chatgpt-")), "d.sock");
+    const server = createServer((socket) => socket.once("data", () => socket.destroy()));
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    const job = prompt("hi");
+    const closed = "The ChatGPT daemon closed the connection before replying.";
+    const warning =
+      "The prompt may have been sent; look for it with `mini-edith chatgpt list` before sending it again.";
+    try {
+      await expect(requestChatGpt(job, { socketPath })).rejects.toThrow(`${closed} ${warning}`);
+      await expect(submitChatGptJob(job, { socketPath })).rejects.toThrow(`${closed} ${warning}`);
+      const status = requestChatGpt({ kind: "status", version: protocolVersion }, { socketPath });
+      expect(await status.catch((error: Error) => error.message)).toBe(closed);
+    } finally {
+      server.close();
+    }
   });
 
   test("archives only when asked, and never fails the answer when archiving fails", async () => {

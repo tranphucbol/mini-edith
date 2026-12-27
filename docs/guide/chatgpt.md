@@ -152,7 +152,8 @@ a bare `--continue` resolves against, so `default` appears in `mini-edith chatgp
 your own and a bare `--continue` survives a daemon restart.
 
 mini-edith sends a prompt only while ChatGPT's composer holds exactly that text and `--timeout` has not passed. If
-not, it clears the composer and fails, saying that nothing was sent or that the prompt may have been ([decision 025](../decisions/025_chatgpt_prompt_entry.md)).
+not, it clears the composer and fails, saying that nothing was sent. Every error after the send says that the prompt
+may have been sent and names the command to look for it with; look there before you send it again ([decision 025](../decisions/025_chatgpt_prompt_entry.md)).
 
 `--file <path>` uploads a file into the composer before the prompt is sent, and repeats for more: at most
 20 files, each at most 20 MB and 50 MB together, with distinct base names. A relative path is read from the
