@@ -1,7 +1,6 @@
 import { chmod, unlink } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import { promptLoss } from "@/browser/chatgpt.ts";
-import { modelNameFromLabel } from "@/browser/gemini.ts";
+import { mayHaveBeenSent, modelNameFromLabel } from "@/browser/gemini.ts";
 import type { Logger } from "@/core/debug.ts";
 import { MiniEdithError } from "@/core/errors.ts";
 import {
@@ -36,6 +35,7 @@ import {
 } from "./protocol.ts";
 import type { GeminiSessionStore } from "./sessions.ts";
 import {
+  promptLoss,
   readConversationPage,
   readTurns,
   requireGrounding,
@@ -398,17 +398,22 @@ export class GeminiDaemon {
       });
       progress?.conversation(sent.conversation);
       const model = request.model ?? modelNameFromLabel(sent.label);
-      if (target !== undefined && sent.conversation !== target) {
-        throw new MiniEdithError("UPSTREAM_ERROR", `turn did not continue ${target}`, { area: "gemini" });
+      let turn: GeminiTurn;
+      try {
+        if (target !== undefined && sent.conversation !== target) {
+          throw new MiniEdithError("UPSTREAM_ERROR", `turn did not continue ${target}`, { area: "gemini" });
+        }
+        turn = await this.readBack(sent.conversation, request.prompt, previous);
+        verifyTurn(turn, {
+          prompt: request.prompt,
+          model,
+          modeId: sent.modeId,
+          files: request.files.map((file) => file.name),
+          ...(target === undefined ? {} : { conversation: target }),
+        });
+      } catch (error) {
+        throw mayHaveBeenSent(error, `before rerunning it, see: mini-edith gemini read ${sent.conversation}`);
       }
-      const turn = await this.readBack(sent.conversation, request.prompt, previous);
-      verifyTurn(turn, {
-        prompt: request.prompt,
-        model,
-        modeId: sent.modeId,
-        files: request.files.map((file) => file.name),
-        ...(target === undefined ? {} : { conversation: target }),
-      });
       // Bound before the grounding check, so an ungrounded answer can still be continued.
       await this.bind(session, turn.conversation);
       const reply: PromptReply = {

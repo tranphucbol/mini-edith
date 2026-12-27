@@ -20,15 +20,16 @@ import {
 } from "@/core/session/lock.ts";
 import type { GeminiModelOption, GeminiUpload } from "@/services/gemini/daemon.ts";
 import { passCheckInPlainBrowser, type ClearanceOptions, type ClearanceOutcome } from "./chatgpt-clearance.ts";
-import { splitPromptLines } from "./chatgpt.ts";
+import { splitPromptLines, textDifference } from "./chatgpt.ts";
 
 /**
  * Owns the one headed Chromium profile that talks to Gemini, and nothing else.
  *
  * Like ChatGPT (decision 011) this drives the web app rather than calling an API: the app sends a turn
- * over a WebChannel whose protobuf bodies carry a BotGuard token only the page can mint. mini-edith types into
- * the page, waits for the answer in the DOM, and then reads the turn back through the app's own
- * `batchexecute` read, which is the record it verifies. See docs/decisions/019_gemini_prompting.md.
+ * over a WebChannel whose protobuf bodies carry a BotGuard token only the page can mint. mini-edith enters the
+ * prompt into the page, checks that the composer holds all of it, sends it, waits for the answer in the DOM,
+ * and then reads the turn back through the app's own `batchexecute` read, which is the record it verifies.
+ * See docs/decisions/019_gemini_prompting.md and docs/decisions/026_gemini_prompt_entry.md.
  */
 
 const geminiOrigin = "https://gemini.google.com";
@@ -44,6 +45,10 @@ export const defaultTurnTimeoutMs = 300_000;
 const composerTimeoutMs = 30_000;
 const pickerTimeoutMs = 10_000;
 const uploadTimeoutMs = 120_000;
+const sendTimeoutMs = 10_000;
+const clearTimeoutMs = 10_000;
+/** The composer silently drops what exceeds its limit: 1,000,000 characters, or 32,000 for some models. */
+const smallestCutLength = 30_000;
 const conversationUrlTimeoutMs = 15_000;
 
 const noBrowserMessage = "The Gemini browser is not running. Start it with: mini-edith gemini serve";
@@ -84,7 +89,90 @@ export function isUnusualTrafficPage(url: string): boolean {
 
 /** Letters and digits only, lower-cased, so the prompt and its rendering compare despite formatting. */
 export function promptLetters(text: string): string {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/**
+ * How the page may show the start of `prompt` among the turns, in letters and digits.
+ *
+ * Gemini draws a numbered list without its numbers in the text, but only the lines it takes for one. So a
+ * prompt with such lines may show unchanged, without its list numbers, or, when only some are left out, the same
+ * without any digit on either side. Any other prompt keeps its digits, which may be all that tells it from an
+ * earlier turn: `part 2`, `part 1`.
+ */
+export function shownPromptStarts(prompt: string): { texts: string[]; withoutDigits: string } {
+  const unnumbered = prompt.replace(/^\s*\d+\. /gm, "");
+  const withoutDigits = unnumbered === prompt ? "" : promptLetters(prompt).replace(/\p{N}/gu, "");
+  return {
+    texts: [prompt, unnumbered].map((text) => promptLetters(text).slice(0, 60)),
+    withoutDigits: withoutDigits.slice(0, 60),
+  };
+}
+
+/** Marks a line for Gemini's editor as plain text that only looks like a list item. */
+const literalLineMark = "\u200b";
+
+/**
+ * Marks every line that looks like a list item as plain text.
+ *
+ * The editor makes a list of such lines and hands a tidied list to the page: `* a` becomes `- a`, and four
+ * spaces of nesting or the indentation of YAML become two or none.
+ */
+export function literalLists(prompt: string): string {
+  return prompt.replace(/^(?= *(?:[-*]|\d+\.) )/gm, literalLineMark);
+}
+
+/**
+ * Writes `text` into Gemini's composer when given, and returns the text the composer holds. Runs in the page,
+ * so it may use nothing outside itself.
+ *
+ * Not through the DOM: a Docs link or `@Gmail` is drawn as a chip showing a title. `value` of `rich-textarea`
+ * is the text the page sends, chips included, and setting it replaces everything at once, without focus or
+ * keys. An account without Gemini's rich editor has no `value`; its Quill editor then holds plain text only.
+ */
+export function composerContent(composer: Element, text: string | undefined): string {
+  const host = composer.closest("rich-textarea") as unknown as {
+    value?: string;
+    __quill?: { setText(text: string, source: "user"): void; getText(): string };
+  };
+  if ("value" in host) {
+    if (text !== undefined) host.value = text;
+    return host.value ?? "";
+  }
+  if (!host.__quill) throw new Error("Gemini's composer has no known editor");
+  if (text !== undefined) host.__quill.setText(text, "user");
+  return host.__quill.getText();
+}
+
+/** A prompt or the composer's text without the changes the editor itself makes, so the two compare exactly. */
+function comparable(text: string): string {
+  return splitPromptLines(text)
+    .map((line) => line.replace(/^\u200b+/, ""))
+    .join("\n")
+    .replace(/\n+$/, "")
+    .normalize("NFC");
+}
+
+/**
+ * Describes how the composer's text differs from the prompt, or `undefined` when it holds all of it.
+ *
+ * Exact apart from what the editor was measured to change: the form of a line break, line breaks at the very
+ * end, decomposed letters, which it composes, and the mark of `literalLists`.
+ */
+export function composerMismatch(prompt: string, shown: string): string | undefined {
+  return textDifference(comparable(prompt), comparable(shown));
+}
+
+/** Adds to an error raised once the prompt may be on its way that a rerun could send it twice. */
+export function mayHaveBeenSent(error: unknown, advice: string): MiniEdithError {
+  return new MiniEdithError(
+    error instanceof MiniEdithError ? error.code : "UPSTREAM_ERROR",
+    `${sentence(error)} The prompt may have been sent; ${advice}`,
+    { area: "gemini", cause: error },
+  );
 }
 
 /**
@@ -509,16 +597,28 @@ export class GeminiBrowser {
     });
   }
 
-  /** Selects the model, attaches the files, sends the prompt, and waits for the answer to finish. */
+  /**
+   * Selects the model, attaches the files, sends the prompt, and waits for the answer to finish.
+   *
+   * Nothing is sent once `timeoutMs` has passed; the answer then has `timeoutMs` of its own.
+   */
   async ask(
     prompt: string,
     options: { model?: string; files: readonly GeminiUpload[]; timeoutMs?: number },
   ): Promise<{ conversation: string; modeId: string; label: string; elapsedMs: number }> {
     const page = this.requirePage();
     const started = Date.now();
+    const timeoutMs = options.timeoutMs ?? defaultTurnTimeoutMs;
+    const deadline = started + timeoutMs;
     await this.composerReady();
     const selected = await this.selectModel(options.model);
-    if (options.files.length > 0) await this.attach(options.files);
+    if (options.files.length > 0) {
+      try {
+        await this.attach(options.files, deadline);
+      } catch (error) {
+        throw await this.refusal(page, error, "Rerun the prompt.");
+      }
+    }
     // An opened conversation's earlier turns can render late, possibly while this turn is answered, so a
     // response count cannot tell this turn apart. The turn is done when the last prompt shown is this one
     // and the last response, which was not on the page before sending, has finished.
@@ -528,26 +628,41 @@ export class GeminiBrowser {
       },
       { response: selectors.response, seen: seenAttribute },
     );
-    await this.typePrompt(page, prompt);
-    const timeoutMs = options.timeoutMs ?? defaultTurnTimeoutMs;
+    await this.sendPrompt(page, prompt, options.files.length, deadline);
+    try {
+      await this.awaitAnswer(page, prompt, timeoutMs);
+      const conversation = await this.currentConversation(page);
+      return { conversation, modeId: selected.modeId, label: selected.label, elapsedMs: Date.now() - started };
+    } catch (error) {
+      throw mayHaveBeenSent(error, "check Gemini before rerunning it.");
+    }
+  }
+
+  private async awaitAnswer(page: Page, prompt: string, timeoutMs: number): Promise<void> {
     await measureAction("gemini.answer", this.logger, async () => {
       try {
         await page.waitForFunction(
-          ({ response, query, seen, letters }) => {
+          ({ response, query, seen, starts }) => {
             const responses = document.querySelectorAll(response);
             const last = responses[responses.length - 1];
             if (!last || last.hasAttribute(seen) || last.querySelector(".response-footer.complete") === null) {
               return false;
             }
             const queries = document.querySelectorAll(query);
-            const shown = (queries[queries.length - 1]?.textContent ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-            return shown.includes(letters);
+            const shown = (queries[queries.length - 1]?.textContent ?? "")
+              .normalize("NFC")
+              .toLowerCase()
+              .replace(/[^\p{L}\p{N}]/gu, "");
+            return (
+              starts.texts.some((text) => shown.includes(text)) ||
+              (starts.withoutDigits !== "" && shown.replace(/\p{N}/gu, "").includes(starts.withoutDigits))
+            );
           },
           {
             response: selectors.response,
             query: selectors.query,
             seen: seenAttribute,
-            letters: promptLetters(prompt).slice(0, 60),
+            starts: shownPromptStarts(prompt),
           },
           { timeout: timeoutMs, polling: 500 },
         );
@@ -555,8 +670,6 @@ export class GeminiBrowser {
         throw new Error(`Gemini did not finish answering within ${Math.round(timeoutMs / 1000)}s.`, { cause: error });
       }
     });
-    const conversation = await this.currentConversation(page);
-    return { conversation, modeId: selected.modeId, label: selected.label, elapsedMs: Date.now() - started };
   }
 
   /** The conversation the page is on; a new chat gains its `/app/<hex>` URL shortly after the first turn. */
@@ -576,7 +689,7 @@ export class GeminiBrowser {
    * A chip appearing is not enough: the prompt must not be sent before Gemini has accepted every upload,
    * so the wait counts the app's `ProcessFile` responses as well as the chips.
    */
-  private async attach(files: readonly GeminiUpload[]): Promise<void> {
+  private async attach(files: readonly GeminiUpload[], turnDeadline: number): Promise<void> {
     const page = this.requirePage();
     await measureAction(`gemini.attach ${files.length}`, this.logger, async () => {
       let processed = 0;
@@ -588,7 +701,9 @@ export class GeminiBrowser {
       };
       page.on("response", onResponse);
       try {
-        const previews = await page.locator(selectors.filePreview).count();
+        if ((await page.locator(selectors.filePreview).count()) > 0) {
+          throw new Error("Gemini's composer still holds a file from an earlier prompt.");
+        }
         await page.locator(selectors.uploadMenu).first().click({ timeout: pickerTimeoutMs });
         const chooser = page.waitForEvent("filechooser", { timeout: pickerTimeoutMs });
         // Awaited only after the click; a rejection while the click still waits must not go unhandled.
@@ -604,14 +719,13 @@ export class GeminiBrowser {
             buffer: file.buffer,
           })),
         );
-        const deadline = Date.now() + uploadTimeoutMs;
-        while (
-          processed < files.length ||
-          (await page.locator(selectors.filePreview).count()) < previews + files.length
-        ) {
+        const attached = Date.now();
+        const deadline = Math.min(attached + uploadTimeoutMs, turnDeadline);
+        while (processed < files.length || (await page.locator(selectors.filePreview).count()) < files.length) {
           if (failures.length > 0) throw new Error(`Gemini refused an attached file (HTTP ${failures.join(", ")}).`);
           if (Date.now() >= deadline) {
-            throw new Error(`Gemini did not finish processing the attached files within ${uploadTimeoutMs / 1000}s.`);
+            const waited = Math.round((Date.now() - attached) / 1000);
+            throw new Error(`Gemini did not finish processing the attached files within ${waited}s.`);
           }
           await page.waitForTimeout(250);
         }
@@ -622,17 +736,105 @@ export class GeminiBrowser {
     });
   }
 
-  private async typePrompt(page: Page, prompt: string): Promise<void> {
-    await measureAction("gemini.type", this.logger, async () => {
-      const composer = page.locator(selectors.composer).first();
-      await composer.click();
-      // Line by line with Shift+Enter between, because Enter sends; see `typePrompt` in chatgpt.ts.
-      for (const [index, line] of splitPromptLines(prompt).entries()) {
-        if (index > 0) await page.keyboard.press("Shift+Enter");
-        if (line !== "") await composer.pressSequentially(line, { delay: 5 });
+  /**
+   * Puts the prompt into the composer and sends it with one Enter, or fails without sending when the composer
+   * does not hold all of it, a file is missing or left over, or the turn's time has passed.
+   *
+   * Entered as it is first, so a list stays a list; only a prompt the editor changes is entered again with its
+   * list-like lines marked as plain text.
+   */
+  private async sendPrompt(page: Page, prompt: string, files: number, deadline: number): Promise<void> {
+    await measureAction("gemini.send", this.logger, async () => {
+      const left = (): number => Math.max(1, deadline - Date.now());
+      const entered = await this.composerText(page, left(), prompt);
+      const literal = literalLists(prompt);
+      if (literal !== prompt && entered !== undefined && composerMismatch(prompt, entered) !== undefined) {
+        await this.composerText(page, left(), literal);
       }
-      await page.keyboard.press("Enter");
+      const previews = await page.locator(selectors.filePreview).count();
+      const shown = await this.composerText(page, left());
+      if (Date.now() >= deadline) {
+        throw await this.refusal(
+          page,
+          "The turn's timeout passed before the prompt could be sent",
+          "Rerun with a longer --timeout.",
+        );
+      }
+      const reason =
+        shown === undefined
+          ? "its text could not be read back"
+          : previews < files || (files === 0 && previews > 0)
+            ? `it held ${previews} files where the prompt has ${files}`
+            : composerMismatch(prompt, shown);
+      if (reason !== undefined) {
+        const cut =
+          shown !== undefined &&
+          shown.length >= smallestCutLength &&
+          composerMismatch(prompt, shown) !== undefined &&
+          comparable(prompt).startsWith(comparable(shown));
+        throw await this.refusal(
+          page,
+          `Gemini's composer did not take the prompt as given: ${reason}`,
+          cut
+            ? "Gemini cuts a prompt over the selected model's limit; shorten it or attach the text with --file."
+            : "Rerun the prompt; if it keeps happening, the Gemini page has changed.",
+        );
+      }
+      try {
+        // Focuses the composer itself, where a click could land on a dialog that opened meanwhile.
+        const timeout = Math.min(sendTimeoutMs, left());
+        await page.locator(selectors.composer).first().press("Enter", { timeout });
+      } catch (error) {
+        throw await this.refusal(page, error);
+      }
     });
+  }
+
+  /**
+   * Reads what the composer holds, entering `text` first when given; `undefined` when that fails or takes
+   * longer than `limitMs`. Playwright's own timeout does not cover a page that hangs while running the code.
+   */
+  private async composerText(page: Page, limitMs: number, text?: string): Promise<string | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), limitMs);
+    });
+    const held = page
+      .locator(selectors.composer)
+      .first()
+      .evaluate(composerContent, text, { timeout: limitMs })
+      .catch(() => undefined);
+    return Promise.race([held, expired]).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Clears the composer and builds the error for a turn mini-edith gives up on. Without `advice` the send was
+   * attempted, so the error says that the prompt may have been sent and does not advise a rerun.
+   */
+  private async refusal(page: Page, reason: unknown, advice?: string): Promise<MiniEdithError> {
+    this.logger?.log({ level: "error", message: "gemini.send withheld", fields: { reason: firstLine(reason) } });
+    const cleared = (await this.clearComposer(page).catch(() => false))
+      ? ", and the composer was cleared."
+      : ", but the composer could not be cleared.";
+    const outcome =
+      advice === undefined
+        ? `The prompt may have been sent${cleared} Check Gemini before rerunning it.`
+        : `Nothing was sent${cleared} ${advice}`;
+    return new MiniEdithError("UPSTREAM_ERROR", `${sentence(reason)} ${outcome}`, { area: "gemini", cause: reason });
+  }
+
+  /**
+   * Empties the composer, and with it the draft Gemini would restore on the next visit, and reports whether
+   * that worked. Files are kept only by the open page, so a reload drops them, uploads under way included.
+   */
+  private async clearComposer(page: Page): Promise<boolean> {
+    const text = await this.composerText(page, clearTimeoutMs, "");
+    if (text === undefined || comparable(text) !== "") return false;
+    const previews = page.locator(selectors.filePreview);
+    if ((await previews.count()) === 0) return true;
+    await page.reload({ waitUntil: "domcontentloaded", timeout: clearTimeoutMs });
+    await page.locator(selectors.composer).first().waitFor({ state: "visible", timeout: clearTimeoutMs });
+    return (await previews.count()) === 0;
   }
 
   /**
@@ -708,4 +910,8 @@ export class GeminiBrowser {
 
 function firstLine(error: unknown): string {
   return error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
+}
+
+function sentence(error: unknown): string {
+  return `${firstLine(error).replace(/[.:]$/, "")}.`;
 }

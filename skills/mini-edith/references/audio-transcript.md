@@ -78,8 +78,9 @@ python3 "$S" summarize DIR [--instructions "..."] [--language English] [--summar
 
 - `mini-edith gemini serve is not running`, or not signed in: see "Before running".
 - `Gemini usage limit reached`: wait, or choose another `--model`.
-- `prompt was not sent as typed`, or `did not record the turn`: run the same command again; finished parts are
-  kept.
+- `The prompt may have been sent`: the part may already be in the conversation the error names, or in the newest
+  one of `mini-edith gemini list`; look there first. Running the same command again keeps finished parts and sends
+  this part a second time.
 - `job ... is still running after ...s; rerun to keep waiting`: the turn is still running in the daemon; run
   the same command again and it waits for that job rather than resubmitting.
 - A ChatGPT turn timing out on a long transcript: raise `--summary-timeout` (at most 3600).

@@ -19,8 +19,9 @@ mode 0600 in a 0700 directory, written atomically on every change. A ChatGPT ima
 record as `<id>.<ext>` and read back only on request, so a job read stays small. On start and after each
 job finishes, the daemon keeps the newest 100 records no older than seven days and removes the rest, with
 their images. On start, a job recorded `queued` or `running` becomes `lost` with the message "the daemon
-stopped before this turn finished", keeping the conversation it had reached, because the turn may or may
-not have been sent and resubmitting it blindly could duplicate it.
+stopped before this turn finished", keeping the conversation it had reached. A running turn may or may not
+have been sent and resubmitting it blindly could duplicate it, so its message adds that the prompt may have
+been sent and to check the assistant before rerunning it. A wait whose read fails says the same.
 
 `status` reports `queued` (count) and `job` (the running id). `stop` refuses with `BUSY` while a turn
 runs, naming the job, unless `force` is set; a forced stop cancels the queued jobs before it shuts down.

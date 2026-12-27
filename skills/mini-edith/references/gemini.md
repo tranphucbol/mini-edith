@@ -41,6 +41,17 @@ picker currently offers); without it the turn uses the model already selected in
 renames models, so read `models` rather than guessing a name. The reply's `model`, `label`, and `modelName`
 report what Gemini actually used, and a turn that did not use the requested model fails.
 
+Pass code, YAML, Markdown source, or a diff that must stay exact with `--file`, not inside the prompt. Gemini's
+editor would reformat some list-like lines, such as indented `- ` lines in YAML, `* ` bullets, or bullets nested
+by four spaces. In a prompt with such a line, every line that looks like a list item (`- `, `* `, `1. `) is sent
+with an invisible zero-width space (U+200B) at its start, the editor's mark for plain text, also inside code
+fences and YAML. mini-edith does not warn about it. `--file` attaches the file's bytes unchanged.
+
+Long text can go in the prompt itself. mini-edith sends nothing if Gemini's composer did not take the prompt whole,
+for example because it is over the selected model's limit, or if `--timeout` has passed; the error then says
+`Nothing was sent`. An error that says `The prompt may have been sent` is different: read the conversation it
+names, or the newest one of `mini-edith gemini list`, before sending the prompt again.
+
 `--file <path>` attaches a local file and may repeat: at most 10 files, 20 MB each, 50 MB in total, with
 distinct file names. mini-edith checks that every file was attached to the recorded turn. Audio, images, PDFs,
 and text all work.
@@ -66,8 +77,9 @@ error; a `GEMINI_NOT_GROUNDED` job still names the conversation holding its answ
 
 `jobs` lists the recent jobs, newest first, and `cancel <id>` removes a job that has not started; a running
 turn cannot be cancelled. Jobs survive a daemon restart as records, but a job queued or running when the
-daemon stopped becomes `lost`. `stop` refuses while a turn runs; `stop --force` stops anyway and cancels
-queued jobs.
+daemon stopped becomes `lost`. If the error of a `lost` job, or of a wait that the daemon's stop cut short,
+says that the prompt may have been sent, look at the newest conversation of `mini-edith gemini list` before
+sending it again. `stop` refuses while a turn runs; `stop --force` stops anyway and cancels queued jobs.
 
 ## Reading conversations
 

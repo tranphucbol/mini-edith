@@ -19,6 +19,7 @@ import {
 } from "@/services/gemini/protocol.ts";
 import { formatGeminiTranscript } from "@/services/gemini/transcript.ts";
 import {
+  promptLoss,
   readConversationPage,
   readTurns,
   requireGrounding,
@@ -203,6 +204,12 @@ describe("Gemini turn verification", () => {
     );
   });
 
+  test("does not refuse an answered turn for a loss under a tenth, away from the end", () => {
+    // Known, and left as it is: how Gemini records links, lists, and chips is not proved.
+    const prompt = `${"word ".repeat(500)}end`;
+    expect(() => verifyTurn({ ...turn, prompt: prompt.replace("word", "wrd") }, { ...expected, prompt })).not.toThrow();
+  });
+
   test("requires search sources only when asked", () => {
     const error = caught(() => requireGrounding(turn));
 
@@ -283,5 +290,49 @@ describe("Gemini daemon protocol", () => {
 
     expect(first.frames).toEqual([{ kind: "stop" }]);
     expect(decodeFrames(`${first.rest}tus"}\n`).frames).toEqual([{ kind: "status" }]);
+  });
+});
+
+describe("Gemini prompt loss", () => {
+  test("a prompt that arrived whole reports no loss", () => {
+    expect(promptLoss("alpha\r\nbeta", "alpha\nbeta")).toBeUndefined();
+  });
+
+  test("a blank line carries no content, so dropping it is not loss", () => {
+    expect(promptLoss("alpha\n\nbeta", "alpha\nbeta")).toBeUndefined();
+    const accented = "Réponds en français, señor";
+    expect(promptLoss(accented.normalize("NFD"), accented.normalize("NFC"))).toBeUndefined();
+  });
+
+  test("truncation at the first newline is reported as a lost tail", () => {
+    expect(promptLoss("alpha\nbeta\ngamma", "alpha")).toMatch(/last line never arrived/);
+  });
+
+  /**
+   * Measured against production. `- second bullet` came back as `\- second bullet` inside a list the
+   * composer auto-formatted, a blank line appeared above that list, and the numbered marker doubled. The
+   * prompt arrived whole, so none of it may read as loss.
+   */
+  test("the composer's markdown rewrites are not loss", () => {
+    const requested = "Reply with only the word OK.\n- first bullet\n- second bullet\n\n1. first item\n2. second item";
+    const recorded =
+      "Reply with only the word OK.\n\n- first bullet\n- \\- second bullet\n\n1. first item\n2. 2\\. second item";
+    expect(promptLoss(requested, recorded)).toBeUndefined();
+  });
+
+  /**
+   * Also measured against production, and the false positive that rejected a delivered research prompt:
+   * the composer auto-links a bare URL, so the address appears twice and no per-line substring of the
+   * original survives.
+   */
+  test("an auto-linked URL is not loss", () => {
+    const requested = "- GET https://api.getpostman.com/collections/{uid} returns v2.1.0.\nGive direct URLs.";
+    const recorded =
+      "- GET [https://api.getpostman.com/collections/{uid}](https://api.getpostman.com/collections/{uid}) returns v2.1.0.\nGive direct URLs.";
+    expect(promptLoss(requested, recorded)).toBeUndefined();
+  });
+
+  test("a middle that fell out is reported even though the tail arrived", () => {
+    expect(promptLoss("alpha\nbeta gamma delta\nepsilon", "alpha\nepsilon")).toMatch(/of its characters arrived/);
   });
 });

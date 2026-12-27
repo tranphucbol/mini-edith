@@ -39,9 +39,18 @@ do for `mini-edith chatgpt import-session`. It copies every `google.com` cookie,
 and Google revokes a session that two browsers keep using, signing both out. Prefer `auth`; if you import, sign in
 from a private or guest window, import from it, and close it.
 
-Each prompt is typed into Gemini's composer, and mini-edith then reads the turn back from the conversation and
-checks it: the prompt as typed, the conversation it continued, each attached file, and the model. A turn
-that fails any check, or that Gemini itself failed to answer, fails the command with the reason.
+mini-edith sends a prompt only while Gemini's composer holds all of it and `--timeout` has not passed. If not, it
+clears the composer and fails, saying that nothing was sent; a prompt over the selected model's limit fails
+the same way. An error after sending says that the prompt may have been sent, so look at the
+conversation before rerunning it ([decision 026](../decisions/026_gemini_prompt_entry.md)).
+
+Gemini's editor reformats some list-like lines: indented `- ` lines in YAML or code, `* ` bullets, and bullets
+nested by four spaces. In a prompt with such a line, every line that looks like a list item is sent with an
+invisible zero-width space at its start, the editor's own mark for plain text. To keep code or YAML exact,
+attach it with `--file`.
+
+mini-edith then reads the turn back from the conversation and checks it: the prompt as sent, the conversation
+it continued, each attached file, and the model. A turn that fails any check, or that Gemini itself failed to answer, fails the command with the reason.
 
 `mini-edith gemini models` lists the models Gemini's picker offers the signed-in account, named by their label
 without the version: `3.5 Flash-Lite` is `flash-lite`, `4 Hydrogen` is `hydrogen`. `--model <name>` picks

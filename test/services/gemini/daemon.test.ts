@@ -1,5 +1,7 @@
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { mkdtemp, stat } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -14,7 +16,7 @@ import {
   waitForGeminiJob,
 } from "@/services/gemini/client.ts";
 import { GeminiDaemon, type GeminiSession } from "@/services/gemini/daemon.ts";
-import { geminiProtocolVersion } from "@/services/gemini/protocol.ts";
+import { geminiProtocolVersion, type GeminiRequest } from "@/services/gemini/protocol.ts";
 import { GeminiSessionStore } from "@/services/gemini/sessions.ts";
 import { MiniEdithError } from "@/core/errors.ts";
 
@@ -235,7 +237,10 @@ describe("Gemini daemon", () => {
       }).catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(MiniEdithError);
-      expect((error as MiniEdithError).message).toBe("turn did not use model pro");
+      expect((error as MiniEdithError).message).toBe(
+        "turn did not use model pro. The prompt may have been sent; before rerunning it, see: " +
+          `mini-edith gemini read ${pongConversation}`,
+      );
     });
   });
 
@@ -286,7 +291,10 @@ describe("Gemini daemon", () => {
         socketPath,
       }).catch((caught: unknown) => caught);
 
-      expect((error as Error).message).toBe(`Gemini did not record the turn in ${pongConversation}`);
+      expect((error as Error).message).toBe(
+        `Gemini did not record the turn in ${pongConversation}. The prompt may have been sent; ` +
+          `before rerunning it, see: mini-edith gemini read ${pongConversation}`,
+      );
     });
   });
 
@@ -355,6 +363,49 @@ describe("Gemini client", () => {
   test("gives a turn its timeout plus grace and a read a short budget", () => {
     expect(replyBudgetMs({ ...prompt("hi"), timeoutMs: 1000 })).toBeGreaterThan(1000);
     expect(replyBudgetMs({ kind: "status", version: geminiProtocolVersion })).toBeLessThan(replyBudgetMs(prompt("hi")));
+  });
+
+  test("says that a prompt whose reply never came may have been sent", async () => {
+    const { session } = fakeSession({ open: () => new Promise(() => undefined) });
+    await withDaemon(session, async ({ socketPath }) => {
+      const error = await requestGemini(prompt("hi"), { socketPath, timeoutMs: 20 }).catch((caught: unknown) => caught);
+
+      expect((error as Error).message).toBe(
+        "The Gemini daemon did not reply within 0s. " +
+          "The prompt may have been sent; check Gemini before rerunning it.",
+      );
+    });
+  });
+
+  test("says so too when the connection ends, but not for a request that sends nothing", async () => {
+    const socketPath = join(await mkdtemp(join(tmpdir(), "mini-edith-gemini-")), "d.sock");
+    let end: (socket: Socket) => void = (socket) => socket.destroy();
+    const server = createServer((socket) => socket.once("data", () => end(socket)));
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    const failed = async (request: GeminiRequest): Promise<string> =>
+      requestGemini(request, { socketPath }).then(
+        () => "answered",
+        (error: Error) => error.message,
+      );
+    const submit = { kind: "submit", version: geminiProtocolVersion, caller: "cli", job: prompt("hi") } as const;
+    const warning = "The prompt may have been sent; check Gemini before rerunning it.";
+    const closed = "The Gemini daemon closed the connection before replying.";
+    try {
+      expect(await failed(prompt("hi"))).toBe(`${closed} ${warning}`);
+      expect(await failed(submit)).toBe(`${closed} ${warning}`);
+      expect(await failed({ kind: "status", version: geminiProtocolVersion })).toBe(closed);
+      end = (socket) => socket.write("not json\n");
+      expect(await failed(submit)).toEndWith(warning);
+    } finally {
+      server.close();
+    }
+    // A broken connection, unlike a daemon that is not there, may have carried the prompt.
+    const broken = new EventEmitter() as Socket;
+    Object.assign(broken, { setEncoding: () => broken, destroy: () => broken });
+    const reset = requestGemini(submit, { socketPath, connect: () => broken }).catch((error: Error) => error.message);
+    broken.emit("error", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }));
+    expect(await reset).toBe(`read ECONNRESET. ${warning}`);
+    expect(await failed(submit)).toBe("mini-edith gemini serve is not running. Start it with: mini-edith gemini serve");
   });
 
   test("names the missing daemon", async () => {
@@ -468,6 +519,33 @@ describe("Gemini daemon jobs", () => {
       );
       expect(stopped.kind).toBe("stop");
       release();
+    });
+  });
+
+  test("tells a waiting command that the prompt may have been sent when the daemon stops", async () => {
+    const { session, release, started } = gatedSession();
+    let waiting: Promise<unknown> | undefined;
+    await withDaemon(session, async ({ socketPath }) => {
+      const { job: submitted } = await callGemini(submit("Reply with the word pong"), "submitted", { socketPath });
+      await started;
+      const seen = new Promise<void>((resolve) => {
+        waiting = waitForGeminiJob(submitted.id, {
+          client: { socketPath },
+          // The first wait comes after the first read, so the daemon stops between two reads.
+          sleep: async () => {
+            resolve();
+            await Bun.sleep(20);
+          },
+        }).catch((error: unknown) => error);
+      });
+      await seen;
+    });
+    release();
+    expect(await waiting).toMatchObject({
+      code: "GEMINI_NOT_RUNNING",
+      message:
+        "The prompt may have been sent; check Gemini before rerunning it. " +
+        "mini-edith gemini serve is not running. Start it with: mini-edith gemini serve",
     });
   });
 

@@ -1261,11 +1261,11 @@ describe("chatgpt browser turns", () => {
     expect(clear).toBeLessThan(pill);
   });
 
-  /** Line breaks, blank lines, Markdown, a code fence, Vietnamese, emoji, and lines a shortcut could take. */
+  /** Line breaks, blank lines, Markdown, a code fence, accented letters, emoji, and lines a shortcut could take. */
   const mixedPrompt = [
-    "# Tiêu đề\n\n- một\n- hai\n\n\n1. first",
+    "# Été\n\n- première\n- deuxième\n\n\n1. first",
     "```ts\nconst a = `x`;\n\tif (a) {\n    b();\n```",
-    "Tiếng Việt có dấu: cà phê sữa đá 👩‍👩‍👧‍👦 🇻🇳",
+    "Déjà vu, señor: crème brûlée, Übergröße 👩‍👩‍👧‍👦 🇫🇷",
     "/slash line\n@mention line\n> quote **bold** https://example.com/a_b?q=1",
   ].join("\n");
   const echo = (composed: string): Record<string, unknown> => ({ messages: [{ content: { parts: [composed] } }] });
@@ -1543,7 +1543,7 @@ describe("chatgpt composer text", () => {
     expect(composerMismatch("a\r\n\r\nb  c", "a\n\nb\u00a0 c")).toBeUndefined();
     expect(composerMismatch("a\n\nb", "a\nb")).toMatch(/held 3 characters where the prompt has 4.*line 2/);
     expect(composerMismatch("a\nb", "a\nb\nc")).toMatch(/line 3/);
-    expect(composerMismatch("đá", "đa")).toMatch(/line 1/);
+    expect(composerMismatch("thé", "the")).toMatch(/line 1/);
     expect(composerMismatch("- one", "one")).toMatch(/line 1/);
     expect(composerMismatch("```\nx\n```", "```\nx\n")).toMatch(/line 3/);
   });
@@ -1578,7 +1578,7 @@ describe("chatgpt prompt lines", () => {
     ["everything after the first newline", "alpha\nbeta\ngamma", "alpha", "first 5 of its 14"],
     ["a middle, though the tail arrived", "alpha\nbeta gamma delta\nepsilon", "alpha\nepsilon", "arrived in order"],
     ["the last letter of a long prompt", `${"word ".repeat(500)}end`, `${"word ".repeat(500)}en`, "2002 of its 2003"],
-    ["a tail without one ASCII letter", "Xin chào\nđộ ở", "Xin chào", "first 7 of its 10"],
+    ["a tail without one ASCII letter", "Voilà\nçà é", "Voilà", "first 5 of its 8"],
     ["a sentence the prompt also holds earlier", "once more. once more.", "once more.", "first 8 of its 16"],
   ];
   for (const [name, requested, recorded, message] of losses) {
@@ -1588,15 +1588,15 @@ describe("chatgpt prompt lines", () => {
   const rewrites: [string, string, string][] = [
     [
       "text after a linked URL",
-      "Summarize https://example.com/a_b in Vietnamese",
-      "Summarize [https://example.com/a_b](https://example.com/a_b) in Vietnamese",
+      "Summarize https://example.com/a_b in French",
+      "Summarize [https://example.com/a_b](https://example.com/a_b) in French",
     ],
     [
       "text after a Markdown link",
       "See [docs](https://a.com) now",
       "See \\[docs\\]([https://a.com](https://a.com)) now",
     ],
-    ["letters written with combining marks", "Tiếng Việt".normalize("NFD"), "Tiếng Việt"],
+    ["letters written with combining marks", "Crème brûlée".normalize("NFD"), "Crème brûlée"],
   ];
   for (const [name, requested, recorded] of rewrites) {
     test(`does not report ${name} as loss`, () => expect(promptLoss(requested, recorded)).toBeUndefined());

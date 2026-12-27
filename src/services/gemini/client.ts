@@ -1,6 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { MiniEdithError } from "@/core/errors.ts";
-import type { JobSummary } from "@/services/assistant/jobs.ts";
+import { maybeSentWarning, type JobSummary } from "@/services/assistant/jobs.ts";
 import { waitForJob, type WaitForJobOptions } from "@/services/assistant/wait.ts";
 import {
   decodeFrames,
@@ -43,6 +43,7 @@ export const notRunningMessage = "mini-edith gemini serve is not running. Start 
  */
 export function requestGemini(request: GeminiRequest, options: GeminiClientOptions): Promise<GeminiReply> {
   const budget = replyBudgetMs(request, options.timeoutMs);
+  const unsure = request.kind === "prompt" || request.kind === "submit" ? ` ${maybeSentWarning("gemini")}` : "";
   const open = options.connect ?? ((path: string) => connect(path));
   return new Promise<GeminiReply>((resolve, reject) => {
     const socket = open(options.socketPath);
@@ -56,7 +57,10 @@ export function requestGemini(request: GeminiRequest, options: GeminiClientOptio
       outcome();
     };
     const timer = setTimeout(
-      () => finish(() => reject(new Error(`The Gemini daemon did not reply within ${Math.round(budget / 1000)}s.`))),
+      () =>
+        finish(() =>
+          reject(new Error(`The Gemini daemon did not reply within ${Math.round(budget / 1000)}s.${unsure}`)),
+        ),
       budget,
     );
     socket.setEncoding("utf8");
@@ -67,16 +71,16 @@ export function requestGemini(request: GeminiRequest, options: GeminiClientOptio
       try {
         decoded = decodeFrames(buffer);
       } catch (error) {
-        finish(() => reject(error instanceof Error ? error : new Error(String(error))));
+        finish(() => reject(new Error(`${error instanceof Error ? error.message : String(error)}.${unsure}`)));
         return;
       }
       buffer = decoded.rest;
       const first = decoded.frames[0];
       if (first !== undefined) finish(() => resolve(first as GeminiReply));
     });
-    socket.on("error", (error: NodeJS.ErrnoException) => finish(() => reject(unreachable(error))));
+    socket.on("error", (error: NodeJS.ErrnoException) => finish(() => reject(unreachable(error, unsure))));
     socket.on("close", () =>
-      finish(() => reject(new Error("The Gemini daemon closed the connection before replying."))),
+      finish(() => reject(new Error(`The Gemini daemon closed the connection before replying.${unsure}`))),
     );
   });
 }
@@ -132,9 +136,10 @@ export function waitForGeminiJob(id: string, options: GeminiWaitOptions): Promis
   });
 }
 
-function unreachable(error: NodeJS.ErrnoException): Error {
+/** A daemon that is not there received nothing; a connection that broke may have carried the request. */
+function unreachable(error: NodeJS.ErrnoException, unsure: string): Error {
   if (error.code === "ENOENT" || error.code === "ECONNREFUSED") {
     return new MiniEdithError("GEMINI_NOT_RUNNING", notRunningMessage, { area: "gemini", cause: error });
   }
-  return error;
+  return unsure === "" ? error : new Error(`${error.message}.${unsure}`, { cause: error });
 }

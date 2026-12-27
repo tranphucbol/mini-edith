@@ -40,7 +40,7 @@ had ready to send:
 - `keyboard.insertText` shows the right text in the composer. One URL in it becomes a link, though, and one
   link makes the page escape the Markdown and code of the whole prompt.
 - An ordinary paste is sent exactly as given, unless a pasted piece is nothing but a URL, which becomes a link
-  too. With Shift held, every case was exact: URLs, code fences, lists, Vietnamese, emoji, lines starting with
+  too. With Shift held, every case was exact: URLs, code fences, lists, accented letters, emoji, lines starting with
   `/` or `@`, and lengths up to 49,999 characters on one line or 3,119, in a new thread and in an existing
   conversation.
 - An ordinary paste of 10,000 UTF-16 units or more becomes an uploaded file. With Shift held, 10,000 characters

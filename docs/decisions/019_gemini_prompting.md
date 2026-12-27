@@ -35,8 +35,9 @@ the window is not automated. `import-session` is kept, with decision 017's guard
 but it warns that the imported cookies are the whole Google account and that Google revokes a session
 two browsers keep using.
 
-**Turns are sent by the UI and verified by reading them back.** mini-edith types the prompt into the composer,
-picks the model in the mode picker, attaches files through the file chooser, and presses Enter. It waits
+**Turns are sent by the UI and verified by reading them back.** mini-edith picks the model in the mode
+picker, attaches files through the file chooser, enters the prompt into the composer, and presses Enter once
+the composer holds all of it (decision 026). It waits
 for a new `model-response` whose footer is complete, then reads the conversation through the page's own
 `batchexecute` endpoint (rpc `hNvQHb`) and checks the newest turn against what was asked: the prompt as
 typed, the conversation continued, every file attached by name, the mode id of the option clicked, and a

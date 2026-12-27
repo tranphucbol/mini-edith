@@ -37,6 +37,11 @@ export const maxJobListLimit = 100;
 
 export const lostJobMessage = "the daemon stopped before this turn finished";
 
+/** For an error after which nobody can tell whether the turn's prompt left the browser. */
+export function maybeSentWarning(area: JobArea): string {
+  return `The prompt may have been sent; check ${areaTitle(area)} before rerunning it.`;
+}
+
 export interface JobError {
   message: string;
   code: MiniEdithErrorCode;
@@ -314,11 +319,13 @@ export class AssistantJobs<Payload, Request = unknown, Reply = unknown> {
     for (const record of loaded) {
       if (record.state === "queued" || record.state === "running") {
         const { position: _position, ...rest } = record;
+        // A queued job never reached the browser.
+        const warning = record.state === "running" ? `. ${maybeSentWarning(this.options.area)}` : "";
         const lost: JobRecord<Request, Reply> = {
           ...rest,
           state: "lost",
           finishedAt: now,
-          error: { message: lostJobMessage, code: "UPSTREAM_ERROR" },
+          error: { message: `${lostJobMessage}${warning}`, code: "UPSTREAM_ERROR" },
         };
         this.records.set(lost.id, lost);
         await this.options.store.writeQuietly(lost);

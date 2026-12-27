@@ -1,5 +1,5 @@
 import { MiniEdithError } from "@/core/errors.ts";
-import { isFinalJobState, jobFailure, type JobArea, type JobRecord, type JobState } from "./jobs.ts";
+import { isFinalJobState, jobFailure, maybeSentWarning, type JobArea, type JobRecord, type JobState } from "./jobs.ts";
 
 /** How often a waiting client reads its job back. */
 export const defaultJobPollMs = 2_000;
@@ -34,6 +34,9 @@ export interface WaitForJobOptions<Request, Reply> {
 /**
  * Polls a job until it reaches a final state and returns that record, whatever the state. A
  * timeout does not cancel the job.
+ *
+ * A read that fails, as when the daemon stopped, leaves open how far the turn got, so its error says that the
+ * prompt may have been sent.
  */
 export async function waitForJob<Request, Reply>(
   options: WaitForJobOptions<Request, Reply>,
@@ -43,7 +46,9 @@ export async function waitForJob<Request, Reply>(
   const pollMs = Math.max(1, options.pollMs ?? defaultJobPollMs);
   const deadline = options.timeoutMs === undefined ? undefined : now() + options.timeoutMs;
   for (;;) {
-    const job = await options.read();
+    const job = await options.read().catch((error: unknown) => {
+      throw unknownOutcome(options.area, error);
+    });
     if (isFinalJobState(job.state)) return job;
     const left = deadline === undefined ? pollMs : deadline - now();
     if (left <= 0) throw new JobWaitTimeout(options.area, options.id, job.state);
@@ -65,6 +70,16 @@ export function settledReply<Request, Reply>(area: JobArea, job: JobRecord<Reque
     area,
     job.error ?? { message: `job ${job.id} ended ${job.state} without a reply`, code: "UPSTREAM_ERROR" },
   );
+}
+
+/** The warning goes first, because the error of a stopped daemon ends with the command that starts it. */
+function unknownOutcome(area: JobArea, error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  if (!(error instanceof MiniEdithError))
+    return new Error(`${maybeSentWarning(area)} ${error.message}`, { cause: error });
+  // No such job: the request was wrong, and no turn is in doubt.
+  if (error.code === "NOT_FOUND") return error;
+  return new MiniEdithError(error.code, `${maybeSentWarning(area)} ${error.message}`, { area, cause: error });
 }
 
 function delay(ms: number): Promise<void> {

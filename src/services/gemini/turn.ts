@@ -1,4 +1,4 @@
-import { promptLoss } from "@/browser/chatgpt.ts";
+import { splitPromptLines } from "@/browser/chatgpt.ts";
 import { modelNameFromLabel } from "@/browser/gemini.ts";
 import { MiniEdithError } from "@/core/errors.ts";
 import { readSources, type GeminiSource } from "./citations.ts";
@@ -157,6 +157,57 @@ export interface ExpectedTurn {
   files: readonly string[];
   /** The conversation the turn had to continue, when it was a follow-up. */
   conversation?: string;
+}
+
+/**
+ * Reduces text to its letters and digits, discarding everything the composer is free to rewrite.
+ *
+ * The composer is a markdown editor, and every rewrite measured against production is punctuation it
+ * added: a line beginning `- ` became a real list and gained a blank line above it, a literal marker
+ * left inside that list came back escaped as `\-`, and a bare URL was auto-linked into
+ * `[url](url)`. Comparing letters alone survives all three, while still seeing text that went missing.
+ */
+function letters(text: string): string {
+  // Gemini's composer composes decomposed letters, so an `e` with a separate accent comes back as `é`.
+  return text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+/** How much of a prompt's tail must be found before it counts as delivered. */
+const tailLetters = 80;
+
+/** The share of a prompt's letters that must arrive, in percent, before the shortfall counts as loss. */
+const coverageFloor = 90;
+
+/**
+ * Describes how a prompt arrived incomplete, or `undefined` when nothing was lost.
+ *
+ * Equality is the wrong test and cost two production runs to learn: the composer's markdown rewrites
+ * change the text legitimately, so demanding it back verbatim rejected prompts that had arrived whole.
+ * The asymmetry worth leaning on is that rewriting only ever *adds* punctuation, while the bug this
+ * guards *removes* text — the newline-as-Enter bug submitted line one as its own turn and left every
+ * later line in a message nobody read.
+ *
+ * So the tail is checked first, because that is precisely what a premature send loses, and a coverage
+ * floor catches a middle that fell out while the ending still arrived.
+ */
+export function promptLoss(requested: string, recorded: string): string | undefined {
+  const lines = splitPromptLines(requested)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const sent = letters(requested);
+  if (sent === "") return undefined;
+  const arrived = letters(recorded);
+  const last = lines.at(-1) ?? "";
+  const tail = letters(last).slice(-tailLetters);
+  if (tail !== "" && !arrived.includes(tail)) {
+    return `its last line never arrived, ${JSON.stringify(last.slice(-120))}`;
+  }
+  const covered = Math.floor((arrived.length / sent.length) * 100);
+  if (covered < coverageFloor) return `only ${covered}% of its characters arrived`;
+  return undefined;
 }
 
 /**

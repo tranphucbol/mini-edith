@@ -71,8 +71,9 @@ reports a job's state and, once done, prints the prompt's answer, or with `--out
 running: read it later instead of sending the prompt again. A failed job exits 1 with its error.
 
 `jobs` lists the recent jobs, newest first, and `cancel <id>` removes one that has not started. A job queued
-or running when the daemon stopped is `lost`. `stop` refuses while a turn runs; `stop --force` stops anyway
-and cancels the queue.
+or running when the daemon stopped is `lost`; if its error, or that of a wait the stop cut short, says that the
+prompt may have been sent, check ChatGPT before sending it again. `stop` refuses while a turn runs;
+`stop --force` stops anyway and cancels the queue.
 
 ## Attaching files
 

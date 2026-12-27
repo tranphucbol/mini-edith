@@ -31,6 +31,7 @@ interrupted mid-wait leaves its job running; find it with `jobs`. The daemon kee
 in `<data root>/chatgpt-jobs/` or `<data root>/gemini-jobs/`, holding the prompt and the answer, and keeps the
 newest 100 for at most seven days; a ChatGPT image is kept beside its job until the record goes. A daemon
 restart keeps finished jobs, while those still queued or running become `lost`, with their conversation id
-when the turn had reached one. `status` reports `queued` and the running `job`, and `stop` refuses while a
+when the turn had reached one. The error of a job that was running, and of a command whose wait the stop cut
+short, says that the prompt may have been sent: look at the conversation before sending it again. `status` reports `queued` and the running `job`, and `stop` refuses while a
 turn runs: `stop --force` stops anyway and cancels the queued jobs. See [decision
 021](../decisions/021_assistant_prompt_jobs.md).

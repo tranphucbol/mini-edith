@@ -220,9 +220,14 @@ describe("AssistantJobs", () => {
           state: "lost",
           conversation: "c_1",
           finishedAt: "2026-11-14T01:00:00.000Z",
-          error: { message: lostJobMessage, code: "UPSTREAM_ERROR" },
+          error: {
+            message: `${lostJobMessage}. The prompt may have been sent; check Gemini before rerunning it.`,
+            code: "UPSTREAM_ERROR",
+          },
         }),
       );
+      // Still queued, so it was not sent.
+      expect(runner.get("j_0000000000000002").error?.message).toBe(lostJobMessage);
       expect(runner.get("j_0000000000000002")).not.toHaveProperty("position");
       expect(runner.get("j_0000000000000003").state).toBe("done");
       const reloaded = await store.load();
@@ -288,5 +293,25 @@ describe("waitForJob", () => {
       "job j_0000000000000001 is still running; read it later with: mini-edith chatgpt job j_0000000000000001",
     );
     expect(reads).toBe(4);
+  });
+
+  test("says that the prompt may have been sent when the daemon stops during the wait", async () => {
+    const waitThrough = (error: Error) => {
+      const reads = [async () => pending("running"), async () => Promise.reject(error)];
+      return waitForJob({
+        area: "chatgpt",
+        id: "j_0000000000000001",
+        read: () => reads.shift()!(),
+        sleep: async () => undefined,
+      }).catch((caught: unknown) => caught as MiniEdithError);
+    };
+    const warning = "The prompt may have been sent; check ChatGPT before rerunning it.";
+    expect(await waitThrough(new MiniEdithError("CHATGPT_NOT_RUNNING", "Start it."))).toMatchObject({
+      code: "CHATGPT_NOT_RUNNING",
+      message: `${warning} Start it.`,
+    });
+    expect(await waitThrough(new Error("closed"))).toMatchObject({ message: `${warning} closed` });
+    // No such job: nothing is in doubt.
+    expect(await waitThrough(new MiniEdithError("NOT_FOUND", "No job"))).toMatchObject({ message: "No job" });
   });
 });

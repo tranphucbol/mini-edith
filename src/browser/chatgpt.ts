@@ -732,8 +732,11 @@ export function readComposerText(composer: Node): string {
  */
 export function composerMismatch(prompt: string, shown: string): string | undefined {
   const comparable = (text: string): string => splitPromptLines(text).join("\n").replaceAll("\u00a0", " ").trimStart();
-  const expected = comparable(prompt);
-  const actual = comparable(shown);
+  return textDifference(comparable(prompt), comparable(shown));
+}
+
+/** Describes where `actual` leaves `expected`, in counts and a line number, or `undefined` when they are equal. */
+export function textDifference(expected: string, actual: string): string | undefined {
   if (actual === expected) return undefined;
   const expectedLines = expected.split("\n");
   const actualLines = actual.split("\n");
