@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The steps of a release that need no GitHub access, so each also runs on a maintainer's machine.
-# See docs/guide/releasing.md and docs/decisions/028_github_releases.md.
+# See docs/guide/releasing.md and decisions 028 and 029.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,15 +27,22 @@ check() {
     fail "tag $tag is not on ${RELEASE_BRANCH:-origin/master}"
 }
 
-# Packs the built CLI into <dir>/mini-edith-<version>.tgz with its SHA-256 file beside it.
+# Packs the built CLI into <dir>/mini-edith-<version>.tgz with its SHA-256 file beside it. The archive can be published
+# to npm; the checkout cannot, because `private` is removed from the archive's package.json only.
 pack() {
-  local out=$1 archive
+  local out=$1 archive work
   archive="$name-$(package_version).tgz"
   [[ -f $root/dist/$name.js ]] || fail "dist/$name.js is missing; run bun run build first"
   mkdir -p "$out"
   out=$(cd "$out" && pwd)
   [[ ! -e $out/$archive ]] || fail "$out/$archive exists already"
-  (cd "$root" && npm pack --loglevel=error --ignore-scripts --pack-destination "$out" >/dev/null)
+  work=$(mktemp -d)
+  # shellcheck disable=SC2064 # The path is known now, and the variable is gone when the trap runs.
+  trap "rm -rf '$work'" EXIT
+  (cd "$root" && npm pack --loglevel=error --ignore-scripts --pack-destination "$work" >/dev/null)
+  tar -xzf "$work/$archive" -C "$work"
+  (cd "$work/package" && npm pkg delete private --loglevel=error &&
+    npm pack --loglevel=error --ignore-scripts --pack-destination "$out" >/dev/null)
   (cd "$out" && shasum -a 256 "$archive" >"$archive.sha256")
 }
 

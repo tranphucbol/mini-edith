@@ -56,7 +56,7 @@ alias for an import that leaves the current directory's subtree, and `./` within
   client Gemini and Perplexity share
 - `src/core/session/`: the cross-process lock, the Keychain read, and the Chromium cookie import
 - `src/core/{config,data-root,settings,debug,debug-file,errors,version}.ts` and `src/output.ts`
-- `scripts/release.sh`, `.github/workflows/`: the checks on GitHub and the release a tag publishes (decision 028)
+- `scripts/release.sh`, `.github/workflows/`: the checks on GitHub and the release a tag publishes (decisions 028, 029)
 - `test/` mirrors `src/`; `skills/mini-edith/` is the agent skill
 
 ## Extending

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ function run(command: string[], env: Record<string, string> = {}) {
       GIT_AUTHOR_EMAIL: "test@example.com",
       GIT_COMMITTER_NAME: "Test",
       GIT_COMMITTER_EMAIL: "test@example.com",
+      npm_config_update_notifier: "false",
       ...env,
     },
   });
@@ -116,7 +118,19 @@ describe("release script", () => {
     expect(release("pack", "out")).toEqual({ exitCode: 0, stdout: "", stderr: "" });
     expect(existsSync(join(root, "out/mini-edith-0.2.0.tgz.sha256"))).toBe(true);
     expect(release("pack", "out").stderr).toContain("exists already");
-  }, 30_000);
+  }, 60_000);
+
+  test("packs an archive that npm may publish, from a checkout that it may not", () => {
+    mkdirSync(join(root, "dist"), { recursive: true });
+    writeFileSync(join(root, "dist/mini-edith.js"), "");
+    expect(release("pack", "public").exitCode).toBe(0);
+    const packed = run(["tar", "-xzOf", "public/mini-edith-0.2.0.tgz", "package/package.json"]).stdout;
+    expect(JSON.parse(packed)).toEqual({ name: "mini-edith", version: "0.2.0", files: ["dist"] });
+    const manifest = JSON.parse(readFileSync(resolve(import.meta.dir, "../../package.json"), "utf8"));
+    expect(manifest.private).toBe(true);
+    // npm compares this address with the repository the workflow runs in.
+    expect(manifest.repository.url).toBe("git+https://github.com/tranphucbol/mini-edith.git");
+  }, 60_000);
 });
 
 /** Stands in for gh: `releases` holds the repository's releases, and every call that changes one goes to `changes`. */
@@ -133,9 +147,15 @@ case "$1 $2" in
 esac
 `;
 
-describe.skipIf(Bun.which("jq") === null)("publishing step", () => {
+/** The shell text of the named step in the release workflow, which is the last step of its job. */
+function stepText(name: string): string {
   const workflow = readFileSync(join(workflows, "release.yml"), "utf8");
-  const step = workflow.slice(workflow.lastIndexOf("run: |") + "run: |".length);
+  const [, step] = workflow.split(`- name: ${name}\n`);
+  return step.slice(step.indexOf("run: |") + "run: |".length).split(/\n {2}\S/)[0];
+}
+
+describe.skipIf(Bun.which("jq") === null)("publishing step", () => {
+  const step = stepText("Publish the release");
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "mini-edith-publish-"));
@@ -195,6 +215,97 @@ describe.skipIf(Bun.which("jq") === null)("publishing step", () => {
   });
 });
 
+/** Stands in for the registry: `status` and `answer` hold its reply, and without them it cannot be reached. */
+const fakeCurl = `#!/usr/bin/env bash
+set -eu
+[ "\${!#}" = https://registry.npmjs.org/mini-edith ]
+while [ "$1" != -o ]; do shift; done
+cp answer "$2"
+cat status
+`;
+
+describe.skipIf(Bun.which("jq") === null)("npm step", () => {
+  const step = stepText("Publish to npm");
+  const integrity = `sha512-${createHash("sha512").update("archive").digest("base64")}`;
+  const command = "publish ./mini-edith-0.2.0.tgz --access public --ignore-scripts";
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "mini-edith-npm-"));
+    writeFileSync(join(root, "curl"), fakeCurl, { mode: 0o755 });
+    writeFileSync(join(root, "npm"), '#!/bin/sh\necho "$*" >> calls\nexit "${NPM_EXIT:-0}"\n', { mode: 0o755 });
+    writeFileSync(join(root, "mini-edith-0.2.0.tgz"), "archive");
+    run(["bash", "-c", "shasum -a 256 mini-edith-0.2.0.tgz > mini-edith-0.2.0.tgz.sha256"]);
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  function answer(status: number, body: string): void {
+    writeFileSync(join(root, "status"), String(status));
+    writeFileSync(join(root, "answer"), body);
+  }
+  const versions = (list: Record<string, string>): string =>
+    JSON.stringify({
+      name: "mini-edith",
+      versions: Object.fromEntries(
+        Object.entries(list).map(([version, value]) => [version, { dist: { integrity: value } }]),
+      ),
+    });
+  function publish(env: Record<string, string> = {}) {
+    const PATH = `${root}:${process.env.PATH ?? ""}`;
+    const { exitCode, stdout } = run(["bash", "-e", "-c", step], { PATH, TAG: "v0.2.0", ...env });
+    const calls = existsSync(join(root, "calls")) ? readFileSync(join(root, "calls"), "utf8").trim() : "";
+    return { exitCode, stdout, calls };
+  }
+
+  test("ends with a notice while the package is not on npm", () => {
+    answer(404, '{"error":"Not found"}');
+    const { exitCode, stdout, calls } = publish();
+    expect({ exitCode, calls }).toEqual({ exitCode: 0, calls: "" });
+    expect(stdout).toContain("::notice::mini-edith is not on npm yet");
+  });
+
+  test("publishes the archive as a new version, and fails when npm does", () => {
+    answer(200, versions({ "0.1.0": integrity }));
+    expect(publish()).toMatchObject({ exitCode: 0, calls: command });
+    expect(publish({ NPM_EXIT: "1" }).exitCode).toBe(1);
+  });
+
+  test("does nothing when npm has the same archive", () => {
+    answer(200, versions({ "0.2.0": integrity }));
+    const { exitCode, stdout, calls } = publish();
+    expect({ exitCode, calls }).toEqual({ exitCode: 0, calls: "" });
+    expect(stdout).toContain("::notice::npm has this archive as v0.2.0 already");
+  });
+
+  test("fails when npm has other content as this version", () => {
+    answer(200, versions({ "0.2.0": "sha512-other" }));
+    const { exitCode, stdout, calls } = publish();
+    expect({ exitCode, calls }).toEqual({ exitCode: 1, calls: "" });
+    expect(stdout).toContain("::error::npm has other content as v0.2.0");
+  });
+
+  test.each([
+    [404, "<html>Not found</html>"],
+    [404, '{"error":"no such route"}'],
+    [500, '{"error":"Not found"}'],
+    [503, ""],
+    [503, '{"name":"mini-edith","versions":{}}'],
+    [200, "{}"],
+    [200, "<html></html>"],
+  ])("fails on the registry answer %i %s", (status, body) => {
+    answer(status, body);
+    const { exitCode, stdout, calls } = publish();
+    expect({ exitCode, calls }).toEqual({ exitCode: 1, calls: "" });
+    expect(stdout).toContain("::error::npm answered with status");
+  });
+
+  test("stops when the registry cannot be reached or the archive is damaged", () => {
+    expect(publish()).toMatchObject({ exitCode: 1, calls: "" });
+    answer(200, versions({}));
+    writeFileSync(join(root, "mini-edith-0.2.0.tgz"), "damaged");
+    expect(publish()).toMatchObject({ exitCode: 1, calls: "" });
+  });
+});
+
 describe("workflows", () => {
   const texts = ["ci.yml", "release.yml"].map((name) => readFileSync(join(workflows, name), "utf8"));
 
@@ -206,16 +317,19 @@ describe("workflows", () => {
     }
   });
 
-  test("write only in the publishing job, and put no event data into a shell line", () => {
+  test("write only in the publishing jobs, and put no event data into a shell line", () => {
     const [ci, publish] = texts;
     expect(ci).not.toContain("write");
-    expect(publish.match(/: write/g)).toHaveLength(1);
-    expect(publish.indexOf(": write")).toBeGreaterThan(publish.indexOf("\n  publish:"));
+    expect(publish.match(/: write/g)).toHaveLength(2);
+    const [, release, npm] = publish.split(/\n {2}(?:publish|npm):\n/);
+    expect(release).toContain("permissions:\n      contents: write\n    steps:");
+    expect(npm).toContain("permissions:\n      id-token: write\n    steps:");
+    for (const job of [release, npm]) expect(job).not.toMatch(/checkout|scripts\/|npm (?:install|ci)|bun /);
     for (const text of texts) {
       expect(text).not.toContain("pull_request_target");
       expect(text).not.toContain("secrets.");
       expect(text.match(/run: .*\$\{\{/g)).toBeNull();
-      expect(text.slice(text.lastIndexOf("run: |"))).not.toContain("${{");
+      for (const step of text.split("run: |").slice(1)) expect(step.split(/\n {2,6}\S/)[0]).not.toContain("${{");
     }
   });
 });

@@ -4,6 +4,10 @@
   "description": "ChatGPT, Gemini, and Perplexity from the terminal",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tranphucbol/mini-edith.git"
+  },
   "type": "module",
   "bin": {
     "mini-edith": "./dist/mini-edith.js"

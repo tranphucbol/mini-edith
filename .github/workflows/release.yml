@@ -44,7 +44,7 @@ jobs:
           # For "Re-run all jobs": the first attempt's upload is still there.
           overwrite: true
 
-  # The only job that may write, so it runs no code of this repository or its dependencies.
+  # The only job that may write to the repository, so it runs no code of this repository or its dependencies.
   publish:
     needs: build
     runs-on: ubuntu-24.04
@@ -75,3 +75,47 @@ jobs:
             [ -z "$id" ] || gh api --silent --method DELETE "repos/$GH_REPO/releases/$id"
           done <<< "$releases"
           gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md "$archive" "$archive.sha256"
+
+  # Publishes the same archive to npm, which trusts this workflow by its identity, so there is no npm token. It runs no
+  # code of this repository or its dependencies, and can be run again alone: the release above stays as it is.
+  npm:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      # For npm 11.5.1 or newer, which can publish this way; the runner's own npm is older.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Publish to npm
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          archive="mini-edith-${TAG#v}.tgz"
+          shasum -a 256 -c "$archive.sha256"
+          status=$(curl -sS --retry 3 --max-time 60 -o registry.json -w '%{http_code}' https://registry.npmjs.org/mini-edith)
+          # Remove this after the first version is on npm: from then on, a missing package is an error.
+          if [ "$status" = 404 ] && jq -e '.error == "Not found"' registry.json > /dev/null; then
+            echo "::notice::mini-edith is not on npm yet, so $TAG was not published there. The first version is published by hand: see docs/guide/releasing.md."
+            exit 0
+          fi
+          if [ "$status" != 200 ] || ! jq -e '.name == "mini-edith"' registry.json > /dev/null; then
+            echo "::error::npm answered with status $status and no usable package data. Nothing was published; run this job again."
+            exit 1
+          fi
+          published=$(jq -r --arg version "${TAG#v}" '.versions[$version] // empty | .dist.integrity' registry.json)
+          if [ "$published" = "sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)" ]; then
+            echo "::notice::npm has this archive as $TAG already."
+            exit 0
+          fi
+          if [ -n "$published" ]; then
+            echo "::error::npm has other content as $TAG. A published version cannot be replaced. Release a new version."
+            exit 1
+          fi
+          npm publish "./$archive" --access public --ignore-scripts

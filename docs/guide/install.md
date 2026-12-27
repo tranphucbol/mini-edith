@@ -10,7 +10,7 @@
 ## Install a release
 
 Each version on the [Releases page](https://github.com/tranphucbol/mini-edith/releases) is one archive that npm
-installs. It is not on the npm registry, so give npm its address:
+installs from its address:
 
 ```sh
 npm install -g https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz
