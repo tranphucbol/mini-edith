@@ -1,6 +1,5 @@
 import type { GeminiConversationSummary, GeminiTranscriptTurn } from "./turn.ts";
 import type { GeminiSource } from "./citations.ts";
-import { sessionNamePattern } from "@/services/assistant/session-store.ts";
 import { parseNamedSession, type ErrorReply, type FilePayload } from "@/services/assistant/frames.ts";
 import type { JobRecord, JobSummary } from "@/services/assistant/jobs.ts";
 import {
@@ -18,20 +17,9 @@ import {
  */
 
 /** Bumped when a field changes meaning, so a stale client is told to restart rather than misread a reply. */
-export const geminiProtocolVersion = 3;
+export const geminiProtocolVersion = 4;
 
-export {
-  base64Bytes,
-  decodeFrames,
-  defaultSessionName,
-  encodeFrame,
-  errorReplyCode,
-  maxFileBytes,
-  maxFiles,
-  maxTotalFileBytes,
-  type ErrorReply,
-} from "@/services/assistant/frames.ts";
-export { sessionNamePattern };
+export { base64Bytes, decodeFrames, encodeFrame, type ErrorReply } from "@/services/assistant/frames.ts";
 
 /**
  * A model name as `mini-edith gemini models` lists it: a picker label without its version, such as `flash-lite`

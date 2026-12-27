@@ -12,7 +12,7 @@ import { parseJobId, parseJobLimit, type JobRecord, type JobSummary } from "@/se
  */
 
 /** Bumped when a field changes meaning, so a stale client is told to restart rather than misread a reply. */
-export const protocolVersion = 7;
+export const protocolVersion = 8;
 
 /**
  * The largest generated image the daemon will fetch, in bytes.

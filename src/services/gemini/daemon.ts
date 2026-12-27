@@ -12,7 +12,6 @@ import {
   readConversationRpc,
 } from "./batchexecute.ts";
 import {
-  geminiProtocolVersion,
   parseRequest,
   type GeminiReply,
   type ModelsRequest,
@@ -84,8 +83,6 @@ export interface GeminiDaemonOptions {
   /** Waits between read-back attempts; a test passes one that returns at once. */
   sleep?: (ms: number) => Promise<void>;
 }
-
-export { socketMode } from "@/services/assistant/server.ts";
 
 /** How many turns one read-back asks for; the newest is the one being verified. */
 const verifyTurnCount = 10;
@@ -293,5 +290,3 @@ export class GeminiDaemon {
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-export { geminiProtocolVersion };

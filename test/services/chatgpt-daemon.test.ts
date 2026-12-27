@@ -252,15 +252,15 @@ describe("ChatGPT daemon protocol", () => {
     expect(() => parseRequest({ ...prompt("hi"), fresh: false })).toThrow("fresh must be true or absent");
   });
 
-  test("tells a protocol-6 client to restart the daemon rather than answering it", () => {
+  test("tells a protocol-7 client to restart the daemon rather than answering it", () => {
     // The version is still checked before the kind is accepted, which is what makes a stale daemon say
     // so instead of ignoring `files` and answering confidently without them — and what makes a frame
     // invented by a later release report the mismatch rather than a name it cannot recognise.
-    expect(protocolVersion).toBe(7);
-    expect(() => parseRequest({ kind: "prompt", version: 6, prompt: "hi", search: true, archive: false })).toThrow(
-      "this mini-edith speaks 6",
+    expect(protocolVersion).toBe(8);
+    expect(() => parseRequest({ kind: "prompt", version: 7, prompt: "hi", search: true, archive: false })).toThrow(
+      "this mini-edith speaks 7",
     );
-    expect(() => parseRequest({ kind: "invented-later", version: 8 })).toThrow("this mini-edith speaks 8");
+    expect(() => parseRequest({ kind: "invented-later", version: 9 })).toThrow("this mini-edith speaks 9");
   });
 
   test("accepts attached files within the limits and refuses each way one can be malformed", () => {

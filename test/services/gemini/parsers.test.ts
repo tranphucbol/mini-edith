@@ -277,6 +277,8 @@ describe("Gemini daemon protocol", () => {
       "--new and --continue cannot be combined",
     );
     expect(parseRequest({ ...prompt, follow: "a100000000000001" })).toMatchObject({ follow: "c_a100000000000001" });
+    // Version 3 is release 0.1.0, whose daemon could still send a prompt that is not whole.
+    expect(() => parseRequest({ ...prompt, version: 3 })).toThrow("this mini-edith speaks 3");
     expect(() => parseRequest({ ...prompt, version: geminiProtocolVersion + 1 })).toThrow(
       "Restart it: mini-edith gemini stop && mini-edith gemini serve",
     );
