@@ -64,7 +64,7 @@ the answer.
 
 ## Consequences
 
-`url` in the public API's `images` can now be a `data:` URL, and `drawing` tells the two apart.
+`url` in the `--json` output's `images` can now be a `data:` URL, and `drawing` tells the two apart.
 
 Charts built from boxes, icons, and controls are marked, not redrawn. A value the page computes inside
 ordinary text is still missing without a marker, because in the markup it cannot be told apart from a formula.

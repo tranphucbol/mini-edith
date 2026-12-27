@@ -311,7 +311,7 @@ describe("Gemini prompt loss", () => {
   });
 
   /**
-   * Measured against production. `- second bullet` came back as `\- second bullet` inside a list the
+   * Measured on the live site. `- second bullet` came back as `\- second bullet` inside a list the
    * composer auto-formatted, a blank line appeared above that list, and the numbered marker doubled. The
    * prompt arrived whole, so none of it may read as loss.
    */
@@ -323,7 +323,7 @@ describe("Gemini prompt loss", () => {
   });
 
   /**
-   * Also measured against production, and the false positive that rejected a delivered research prompt:
+   * Also measured on the live site, and the false positive that rejected a delivered research prompt:
    * the composer auto-links a bare URL, so the address appears twice and no per-line substring of the
    * original survives.
    */

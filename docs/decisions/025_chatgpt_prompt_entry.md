@@ -56,6 +56,9 @@ select-all inside a code block selects only that block.
 
 ## Consequences
 
+The entry was measured on the live site without sending. The checks, the send, and the errors were tested against a
+simulated page only; no prompt was sent to ChatGPT with this change before version 0.2.0.
+
 ChatGPT receives a prompt's Markdown and code as written.
 
 The check is strict on purpose. If ChatGPT changes its composer so that it rewrites pasted text, prompts fail

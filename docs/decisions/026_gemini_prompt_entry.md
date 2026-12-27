@@ -53,6 +53,9 @@ after a Docs link at the end, and also tidies lists.
 
 ## Consequences
 
+The entry was measured on the live site without sending. The checks, the send, and the errors were tested against a
+simulated page only; no prompt was sent to Gemini with this change before version 0.2.0.
+
 A prompt over the model's limit fails before it is sent, with advice to shorten it or use `--file`.
 
 The check is strict on purpose. If Gemini changes its composer, prompts fail with this error until mini-edith is

@@ -200,7 +200,7 @@ describe("ChatGPT daemon protocol", () => {
   });
 
   test("reads a conversation id out of a ChatGPT conversation URL, leaving anything else as given", () => {
-    const id = "6b1d73d0-d004-83ec-9c9a-043dbdfb0d60";
+    const id = "01234567-89ab-4cde-8f01-23456789abcd";
     for (const value of [
       id,
       ` ${id} `,

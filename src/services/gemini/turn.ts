@@ -162,7 +162,7 @@ export interface ExpectedTurn {
 /**
  * Reduces text to its letters and digits, discarding everything the composer is free to rewrite.
  *
- * The composer is a markdown editor, and every rewrite measured against production is punctuation it
+ * The composer is a markdown editor, and every rewrite measured on the live site is punctuation it
  * added: a line beginning `- ` became a real list and gained a blank line above it, a literal marker
  * left inside that list came back escaped as `\-`, and a bare URL was auto-linked into
  * `[url](url)`. Comparing letters alone survives all three, while still seeing text that went missing.
@@ -184,7 +184,7 @@ const coverageFloor = 90;
 /**
  * Describes how a prompt arrived incomplete, or `undefined` when nothing was lost.
  *
- * Equality is the wrong test and cost two production runs to learn: the composer's markdown rewrites
+ * Equality is the wrong test and cost two prompts on the live site to learn: the composer's markdown rewrites
  * change the text legitimately, so demanding it back verbatim rejected prompts that had arrived whole.
  * The asymmetry worth leaning on is that rewriting only ever *adds* punctuation, while the bug this
  * guards *removes* text — the newline-as-Enter bug submitted line one as its own turn and left every
