@@ -256,17 +256,14 @@ describe.skipIf(Bun.which("jq") === null)("npm step", () => {
     return { exitCode, stdout, calls };
   }
 
-  test("ends with a notice while the package is not on npm", () => {
-    answer(404, '{"error":"Not found"}');
-    const { exitCode, stdout, calls } = publish();
-    expect({ exitCode, calls }).toEqual({ exitCode: 0, calls: "" });
-    expect(stdout).toContain("::notice::mini-edith is not on npm yet");
-  });
-
   test("publishes the archive as a new version, and fails when npm does", () => {
     answer(200, versions({ "0.1.0": integrity }));
-    expect(publish()).toMatchObject({ exitCode: 0, calls: command });
-    expect(publish({ NPM_EXIT: "1" }).exitCode).toBe(1);
+    const { exitCode, stdout, calls } = publish();
+    expect({ exitCode, calls }).toEqual({ exitCode: 0, calls: command });
+    expect(stdout).toContain("::notice::npm accepted v0.2.0");
+    const failed = publish({ NPM_EXIT: "1" });
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stdout).not.toContain("npm accepted");
   });
 
   test("does nothing when npm has the same archive", () => {
@@ -284,12 +281,13 @@ describe.skipIf(Bun.which("jq") === null)("npm step", () => {
   });
 
   test.each([
+    [404, '{"error":"Not found"}'],
     [404, "<html>Not found</html>"],
-    [404, '{"error":"no such route"}'],
-    [500, '{"error":"Not found"}'],
     [503, ""],
     [503, '{"name":"mini-edith","versions":{}}'],
-    [200, "{}"],
+    [200, '{"versions":{}}'],
+    [200, '{"name":"mini-edith"}'],
+    [200, '{"name":"mini-edith","versions":[]}'],
     [200, "<html></html>"],
   ])("fails on the registry answer %i %s", (status, body) => {
     answer(status, body);

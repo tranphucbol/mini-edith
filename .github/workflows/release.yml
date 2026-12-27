@@ -100,12 +100,8 @@ jobs:
           archive="mini-edith-${TAG#v}.tgz"
           shasum -a 256 -c "$archive.sha256"
           status=$(curl -sS --retry 3 --max-time 60 -o registry.json -w '%{http_code}' https://registry.npmjs.org/mini-edith)
-          # Remove this after the first version is on npm: from then on, a missing package is an error.
-          if [ "$status" = 404 ] && jq -e '.error == "Not found"' registry.json > /dev/null; then
-            echo "::notice::mini-edith is not on npm yet, so $TAG was not published there. The first version is published by hand: see docs/guide/releasing.md."
-            exit 0
-          fi
-          if [ "$status" != 200 ] || ! jq -e '.name == "mini-edith"' registry.json > /dev/null; then
+          if [ "$status" != 200 ] ||
+            ! jq -e '.name == "mini-edith" and (.versions | type) == "object"' registry.json > /dev/null; then
             echo "::error::npm answered with status $status and no usable package data. Nothing was published; run this job again."
             exit 1
           fi
@@ -119,3 +115,4 @@ jobs:
             exit 1
           fi
           npm publish "./$archive" --access public --ignore-scripts
+          echo "::notice::npm accepted $TAG. It becomes public when npm has processed it, which can take some minutes."

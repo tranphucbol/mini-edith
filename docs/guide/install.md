@@ -9,15 +9,21 @@
 
 ## Install a release
 
-Each version on the [Releases page](https://github.com/tranphucbol/mini-edith/releases) is one archive that npm
-installs from its address:
+From [npm](https://www.npmjs.com/package/mini-edith):
 
 ```sh
-npm install -g https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz
+npm install -g mini-edith
 mini-edith --version
 ```
 
-To compare the archive with its SHA-256 file first, download both and install the file:
+The [Releases page](https://github.com/tranphucbol/mini-edith/releases) has the same archive for each version, and npm
+installs it from its address too:
+
+```sh
+npm install -g https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz
+```
+
+To compare that archive with its SHA-256 file first, download both and install the file:
 
 ```sh
 curl -fLO https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz

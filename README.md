@@ -18,7 +18,7 @@ There is no API key and no server.
 You need macOS and [Node.js](https://nodejs.org) 22.13 or newer.
 
 ```sh
-npm install -g https://github.com/tranphucbol/mini-edith/releases/download/v0.2.0/mini-edith-0.2.0.tgz
+npm install -g mini-edith
 node "$(npm root -g)/mini-edith/node_modules/playwright/cli.js" install chromium
 
 mini-edith chatgpt serve     # opens a window to sign in the first time
