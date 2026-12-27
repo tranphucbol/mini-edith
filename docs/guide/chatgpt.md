@@ -149,16 +149,17 @@ new thread. That thread is bound to the reserved name `default`, which is what
 a bare `--continue` resolves against, so `default` appears in `mini-edith chatgpt sessions` alongside any names of
 your own and a bare `--continue` survives a daemon restart.
 
+mini-edith sends a prompt only while ChatGPT's composer holds exactly that text and `--timeout` has not passed. If
+not, it clears the composer and fails, saying that nothing was sent or that the prompt may have been ([decision 025](../decisions/025_chatgpt_prompt_entry.md)).
+
 `--file <path>` uploads a file into the composer before the prompt is sent, and repeats for more: at most
 20 files, each at most 20 MB and 50 MB together, with distinct base names. A relative path is read from the
-current directory. Put long input such as a meeting transcript in a file rather than the prompt text: the
-prompt is typed character by character, so tens of thousands of characters take minutes and a very long
-line can time out, while a 50 KB file attaches in a few seconds. mini-edith waits until every upload has been
-processed and verifies that the outgoing turn carries each file; a file that did not make it fails the
-command as `file <name> was not attached` instead of being answered without it. `--json` adds `files`, the
-names the turn carried. `--file` works with `--continue` and `--session` like any other prompt. Uploaded
-files are stored in the signed-in account's ChatGPT file library, where a repeated name is numbered
-`name(2).ext`; archiving the conversation does not remove them. See
+current directory. A long transcript can go in the prompt or a file; either way 50 KB takes a few seconds to
+enter. mini-edith waits until every upload has been processed and verifies that the outgoing turn carries each
+file; a file that did not make it fails the command as `file <name> was not attached` instead of being
+answered without it. `--json` adds `files`, the names the turn carried. `--file` works with `--continue` and
+`--session` like any other prompt. Uploaded files are stored in the signed-in account's ChatGPT file library,
+where a repeated name is numbered `name(2).ext`; archiving the conversation does not remove them. See
 [decision 020](../decisions/020_chatgpt_file_upload.md).
 
 `mini-edith chatgpt list` names the most recently updated conversations, newest first, with `--limit` (default

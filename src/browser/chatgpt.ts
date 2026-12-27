@@ -13,6 +13,7 @@ import type { BrowserLaunch, Config } from "@/core/config.ts";
 import { chatgptLogName } from "@/core/data-root.ts";
 import type { ChatGptFilePayload } from "@/services/chatgpt/protocol.ts";
 import { measureAction, type LogFields, type Logger } from "@/core/debug.ts";
+import { MiniEdithError } from "@/core/errors.ts";
 import { passCheckInPlainBrowser, type ClearanceOptions, type ClearanceOutcome } from "./chatgpt-clearance.ts";
 import {
   chatgptImportTarget,
@@ -383,6 +384,16 @@ function visibleComposer(page: Page): Locator {
 const composerClickAttemptMs = 2_000;
 const composerClickAttempts = 5;
 
+/** How many times a clear selects everything and deletes it; see `clearComposer`. */
+const composerClearRounds = 5;
+
+/**
+ * How much of a prompt one paste carries, in characters. A precaution: measured on Dec 26 2026, ChatGPT turns
+ * an ordinary paste of 10,000 UTF-16 units or more into an uploaded file. With Shift held, as here, it did
+ * not, and 4,000 characters are at most 8,000 units either way.
+ */
+const promptPieces = /.{1,4000}/gsu;
+
 function firstLine(error: unknown): string {
   return error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
 }
@@ -484,6 +495,8 @@ const attachPollMs = 250;
 const attachStartTimeoutMs = 15_000;
 /** The call that registers each file before its bytes are stored. */
 const uploadRegisterPath = "/backend-api/files";
+/** Each attached file's tile in the composer, named by its remove button. */
+const attachmentTileSelector = '[data-composer-attachments] button[aria-label^="Remove "]';
 /** Bounds the leftover-tile cleanup, so a remove button that never removes cannot loop forever. */
 const maxDiscardedAttachments = 20;
 
@@ -635,10 +648,15 @@ export const pillPrefixes = ["@Create image "] as const;
  * The pill is not user text: for `@Web search ` the `custom_symbol_offsets` field marks its range as an
  * `ecosystemMention`, so echoing `parts[0]` verbatim would report a prompt the user never typed. The
  * Create image pill was measured serializing `custom_symbol_offsets: null`, so a literal fallback runs
- * when no offsets are supplied. That fallback matters beyond the echo: without it the pill's extra
- * characters inflate what `promptLoss` counts as arrived, masking real loss inside the coverage floor.
+ * when no offsets are supplied and the request carries the image tool's hint, without which those words are
+ * the user's own. That fallback matters beyond the echo: without it the pill's extra
+ * characters could stand in for lost ones when `promptLoss` compares the prompt with what was sent.
  */
-export function stripPillPrefix(part: string, offsets: readonly { startIndex?: number; endIndex?: number }[]): string {
+export function stripPillPrefix(
+  part: string,
+  offsets: readonly { startIndex?: number; endIndex?: number }[],
+  imageRequested = false,
+): string {
   let text = part;
   for (const offset of [...offsets].sort((left, right) => (right.startIndex ?? 0) - (left.startIndex ?? 0))) {
     const start = offset.startIndex;
@@ -646,7 +664,7 @@ export function stripPillPrefix(part: string, offsets: readonly { startIndex?: n
     if (typeof start !== "number" || typeof end !== "number") continue;
     text = text.slice(0, start) + text.slice(Math.min(end, text.length));
   }
-  if (offsets.length === 0) {
+  if (imageRequested && offsets.length === 0) {
     for (const pill of pillPrefixes) {
       if (text.startsWith(pill)) {
         text = text.slice(pill.length);
@@ -658,13 +676,72 @@ export function stripPillPrefix(part: string, offsets: readonly { startIndex?: n
 }
 
 /**
- * Splits a prompt into the lines the composer must receive between soft breaks.
+ * Splits a prompt into the lines the composer must show, one paragraph each.
  *
  * CRLF and a lone CR collapse to one break first, so a prompt pasted from Windows or an editor that ends
- * lines with `\r` produces one Shift+Enter per line rather than two.
+ * lines with `\r` produces one line break per line rather than two.
  */
 export function splitPromptLines(prompt: string): string[] {
   return prompt.replace(/\r\n?/g, "\n").split("\n");
+}
+
+/**
+ * Pastes the pieces of a prompt one after the other. Runs in the page, so it may use nothing outside itself.
+ *
+ * Shift is held around them, which is how the page tells "paste as plain text" from an ordinary paste. The
+ * ordinary one turns a piece that is nothing but a URL into a link, and one link makes ChatGPT send the
+ * whole prompt with its Markdown escaped. All in one call, so no other input can come between two pieces.
+ */
+export function pasteIntoComposer(composer: Node, pieces: readonly string[]): void {
+  const shift = (type: "keydown" | "keyup"): boolean =>
+    composer.dispatchEvent(new KeyboardEvent(type, { key: "Shift", shiftKey: type === "keydown", bubbles: true }));
+  shift("keydown");
+  for (const piece of pieces) {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", piece);
+    composer.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }
+  shift("keyup");
+}
+
+/**
+ * Reads the composer's text, one line per paragraph. Runs in the page, so it may use nothing outside itself.
+ *
+ * Not `innerText`, which prints a blank line between two paragraphs and so cannot tell one break from two.
+ * Skipped are the parts the editor draws and the user cannot edit, which are a tool's pill and a link's
+ * icon, and the `<br>` ProseMirror keeps in an empty paragraph.
+ */
+export function readComposerText(composer: Node): string {
+  const textOf = (node: Node): string => {
+    if (node.nodeType === 3) return node.nodeValue ?? "";
+    if (node.nodeType !== 1) return "";
+    const element = node as Element;
+    if (element.getAttribute("contenteditable") === "false") return "";
+    if (element.nodeName === "BR") return element.classList.contains("ProseMirror-trailingBreak") ? "" : "\n";
+    return Array.from(element.childNodes, textOf).join("");
+  };
+  return Array.from(composer.childNodes, textOf).join("\n");
+}
+
+/**
+ * Describes how the composer's text differs from the prompt, or `undefined` when it holds all of it.
+ *
+ * Exact apart from what the editor itself changes: the form of a line break, a space shown as a
+ * non-breaking one, and the space it puts between a tool's pill and the text, for which leading white
+ * space is ignored. The description carries counts and a line number, never the prompt's text.
+ */
+export function composerMismatch(prompt: string, shown: string): string | undefined {
+  const comparable = (text: string): string => splitPromptLines(text).join("\n").replaceAll("\u00a0", " ").trimStart();
+  const expected = comparable(prompt);
+  const actual = comparable(shown);
+  if (actual === expected) return undefined;
+  const expectedLines = expected.split("\n");
+  const actualLines = actual.split("\n");
+  const line = expectedLines.findIndex((text, index) => text !== actualLines[index]);
+  return (
+    `it held ${actual.length} characters where the prompt has ${expected.length}, ` +
+    `and they first differ on line ${(line < 0 ? expectedLines.length : line) + 1}`
+  );
 }
 
 /**
@@ -725,51 +802,29 @@ export function missingAttachments(expected: readonly string[], sent: readonly s
   return undefined;
 }
 
-/**
- * Reduces text to its letters and digits, discarding everything the composer is free to rewrite.
- *
- * The composer is a markdown editor, and every rewrite measured against the live site is punctuation it
- * added: a line beginning `- ` became a real list and gained a blank line above it, a literal marker
- * left inside that list came back escaped as `\-`, and a bare URL was auto-linked into
- * `[url](url)`. Comparing letters alone survives all three, while still seeing text that went missing.
- */
-function letters(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+/** Reduces text to its letters and digits in any script, discarding what an editor may rewrite around them. */
+function letters(text: string): string[] {
+  return Array.from(
+    text
+      .normalize("NFC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ""),
+  );
 }
-
-/** How much of a prompt's tail must be found before it counts as delivered. */
-const tailLetters = 80;
-
-/** The share of a prompt's letters that must arrive, in percent, before the shortfall counts as loss. */
-const coverageFloor = 90;
 
 /**
  * Describes how a prompt arrived incomplete, or `undefined` when nothing was lost.
  *
- * Equality is the wrong test: the composer's markdown rewrites change the text legitimately, so
- * demanding it back verbatim rejects prompts that arrived whole.
- * The asymmetry worth leaning on is that rewriting only ever *adds* punctuation, while the bug this
- * guards *removes* text — a newline pressed as Enter submits line one as its own turn and leaves every
- * later line in a message nobody reads.
- *
- * So the tail is checked first, because that is precisely what a premature send loses, and a coverage
- * floor catches a middle that fell out while the ending still arrived.
+ * Equality is the wrong test: an editor that takes the prompt as Markdown sends it back with more text than
+ * it was given, such as `\-` for `-` and `[url](url)` for a bare URL. It only ever adds, so the prompt's
+ * letters and digits must all be there, in order, with anything between them.
  */
 export function promptLoss(requested: string, recorded: string): string | undefined {
-  const lines = splitPromptLines(requested)
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
   const sent = letters(requested);
-  if (sent === "") return undefined;
-  const arrived = letters(recorded);
-  const last = lines.at(-1) ?? "";
-  const tail = letters(last).slice(-tailLetters);
-  if (tail !== "" && !arrived.includes(tail)) {
-    return `its last line never arrived, ${JSON.stringify(last.slice(-120))}`;
-  }
-  const covered = Math.floor((arrived.length / sent.length) * 100);
-  if (covered < coverageFloor) return `only ${covered}% of its characters arrived`;
-  return undefined;
+  let found = 0;
+  for (const letter of letters(recorded)) if (letter === sent[found]) found++;
+  if (found === sent.length) return undefined;
+  return `only the first ${found} of its ${sent.length} letters and digits arrived in order`;
 }
 
 export class ChatGptBrowser {
@@ -1188,8 +1243,8 @@ export class ChatGptBrowser {
       await this.clearComposer(page);
       if (files.length > 0) await this.attachFiles(context, page, files, startedAt + timeoutMs);
       if (options.search) await this.enableWebSearch(page);
-      await this.typePrompt(page, prompt);
-      await this.submitPrompt(page, capture);
+      await this.enterPrompt(page, prompt);
+      await this.submitPrompt(page, prompt, files.length, capture, startedAt + timeoutMs);
       ({ request, response } = await capture.turn);
     } catch (error) {
       capture.cancel();
@@ -1276,8 +1331,8 @@ export class ChatGptBrowser {
     try {
       await this.clearComposer(page);
       await this.enableImageTool(page);
-      await this.typePrompt(page, prompt);
-      await this.submitPrompt(page, capture);
+      await this.enterPrompt(page, prompt);
+      await this.submitPrompt(page, prompt, 0, capture, startedAt + timeoutMs);
       ({ request, response } = await capture.turn);
     } catch (error) {
       capture.cancel();
@@ -1644,16 +1699,59 @@ export class ChatGptBrowser {
    * page, or the composer emptied, which ChatGPT does the moment it accepts a message — and a later
    * attempt runs only when the prompt is demonstrably still sitting there unsent, so a slow but accepted
    * submit is never sent twice. When every attempt fails the turn fails at once with that fact.
+   *
+   * Directly before each attempt the composer is read back and compared with the prompt, because an attempt
+   * can change it: an Enter taken by an open suggestion list puts a list entry into the prompt. Text that
+   * differs is not sent, nor is a prompt with a file it should not carry, nor anything once the turn's time
+   * has passed.
    */
-  private async submitPrompt(page: Page, capture: TurnCapture): Promise<void> {
+  private async submitPrompt(
+    page: Page,
+    prompt: string,
+    files: number,
+    capture: TurnCapture,
+    deadline: number,
+  ): Promise<void> {
     await measureAction("chatgpt.submit", this.logger, async () => {
       const composer = visibleComposer(page);
       const before = await this.composerState(page);
       this.logger?.log({ level: "info", message: "chatgpt.submit composer", fields: { ...before } });
       for (const [index, method] of submitMethods.entries()) {
+        const shown = await this.composerText(composer);
+        // Taken after the last check stopped looking: it was sent, so neither send it again nor deny it.
+        // By `innerText`, because `composerText` skips a pill, and a pill left in the composer was not sent.
+        if (index > 0) {
+          const left = await composer.innerText({ timeout: submitPollMs }).catch(() => undefined);
+          if (capture.requested() || left?.trim() === "") return;
+        }
+        if (Date.now() >= deadline) {
+          throw await this.refusal(
+            page,
+            index > 0
+              ? "The turn's timeout passed without a sign that ChatGPT took the prompt"
+              : "The turn's timeout passed before the prompt could be sent",
+            "Rerun with a longer --timeout.",
+            index > 0,
+          );
+        }
+        const tiles = await page.locator(attachmentTileSelector).count();
+        const mismatch =
+          shown === undefined
+            ? "its text could not be read back"
+            : tiles === files
+              ? composerMismatch(prompt, shown)
+              : `it held ${tiles} files where the prompt has ${files}`;
+        if (mismatch !== undefined) {
+          throw await this.refusal(
+            page,
+            `ChatGPT's composer did not take the prompt as given: ${mismatch}`,
+            "Rerun the prompt; if it keeps happening, the ChatGPT page has changed.",
+            index > 0,
+          );
+        }
         let failure: string | undefined;
         try {
-          await this.runSubmit(page, composer, method);
+          await this.runSubmit(page, composer, method, deadline);
         } catch (error) {
           failure = error instanceof Error ? error.message.split("\n")[0] : String(error);
         }
@@ -1680,25 +1778,23 @@ export class ChatGptBrowser {
   }
 
   /** Performs one submit attempt. A throw is an attempt that did not happen, logged and then checked anyway. */
-  private async runSubmit(page: Page, composer: Locator, method: SubmitMethod): Promise<void> {
+  private async runSubmit(page: Page, composer: Locator, method: SubmitMethod, deadline: number): Promise<void> {
+    // At least 1, because 0 would wait without a limit.
+    const timeout = Math.max(1, Math.min(sendClickTimeoutMs, deadline - Date.now()));
     switch (method) {
       case "send-button":
       case "send-button-retry":
-        await page
-          .locator(sendButtonSelectors)
-          .filter({ visible: true })
-          .first()
-          .click({ timeout: sendClickTimeoutMs });
+        await page.locator(sendButtonSelectors).filter({ visible: true }).first().click({ timeout });
         return;
       case "escape-enter":
         await page.keyboard.press("Escape");
         // Focused rather than clicked: a click moves the caret, and a caret placed back inside a mention
         // reopens the very popup Escape just closed.
-        await composer.focus();
+        await composer.focus({ timeout });
         await page.keyboard.press("Enter");
         return;
       case "control-enter":
-        await composer.focus();
+        await composer.focus({ timeout });
         await page.keyboard.press("ControlOrMeta+Enter");
         return;
     }
@@ -1798,13 +1894,14 @@ export class ChatGptBrowser {
     const offsets = message?.metadata?.serialization_metadata?.custom_symbol_offsets ?? [];
     // Measured present only on a turn typed into `/c/<id>`; a turn from `/` carries no such field.
     const conversation = typeof envelope.conversation_id === "string" ? envelope.conversation_id : undefined;
+    // The Create image tool's own hint, measured at both the message and the top level. Asserted
+    // rather than assumed: a tool that was not selected yields an ordinary text answer, and reporting
+    // that as a failed image beats reporting it as no image at all.
+    const imageRequested = hints.includes("picture_v2");
     return {
       searchRequested: hints.includes("search"),
-      // The Create image tool's own hint, measured at both the message and the top level. Asserted
-      // rather than assumed: a tool that was not selected yields an ordinary text answer, and reporting
-      // that as a failed image beats reporting it as no image at all.
-      imageRequested: hints.includes("picture_v2"),
-      prompt: stripPillPrefix(part, offsets),
+      imageRequested,
+      prompt: stripPillPrefix(part, offsets, imageRequested),
       conversation,
       attachments: sentAttachments(body),
     };
@@ -1923,9 +2020,11 @@ export class ChatGptBrowser {
             return;
           }
           if (Date.now() >= deadline) {
-            throw new Error(
+            throw await this.refusal(
+              page,
               `ChatGPT finished uploading ${Math.min(uploads.processed, files.length)} of ${files.length} files ` +
-                "before the timeout. Rerun with a longer --timeout, or with --debug to see the ChatGPT window.",
+                "before the timeout",
+              "Rerun with a longer --timeout, or with --debug to see the ChatGPT window.",
             );
           }
           await page.waitForTimeout(attachPollMs);
@@ -1943,7 +2042,7 @@ export class ChatGptBrowser {
   /** Counts the requested files that show a tile in the composer, each named by its remove button. */
   private async attachmentTiles(page: Page, files: readonly ChatGptFilePayload[]): Promise<number> {
     const labels = await page
-      .locator('[data-composer-attachments] button[aria-label^="Remove "]')
+      .locator(attachmentTileSelector)
       .evaluateAll((nodes) => nodes.map((node) => (node.getAttribute("aria-label") ?? "").slice("Remove ".length)))
       .catch(() => [] as string[]);
     return files.filter((file) => labels.some((label) => attachmentNameMatches(file.name, label))).length;
@@ -1958,26 +2057,66 @@ export class ChatGptBrowser {
    *
    * `ControlOrMeta` is Playwright's smart modifier and resolves to Meta on macOS, so the select-all is
    * not platform-specific. Backspace with nothing selected is a no-op, so an empty composer pays nothing.
+   *
+   * Repeated until the composer reads empty, because a select-all with the caret in a code block selects
+   * that block alone. Throws when text or a file stays, since the next prompt would be sent with it.
    */
   private async clearComposer(page: Page): Promise<void> {
     await measureAction("chatgpt.clear", this.logger, async () => {
-      await this.focusComposer(page, "clear");
-      await page.keyboard.press("ControlOrMeta+A");
-      await page.keyboard.press("Backspace");
-      await this.discardAttachments(page);
+      const composer = await this.focusComposer(page, "clear");
+      let left: string | undefined;
+      for (let round = 0; round < composerClearRounds && left !== ""; round++) {
+        await page.keyboard.press("ControlOrMeta+A");
+        await page.keyboard.press("Backspace");
+        left = await this.composerText(composer);
+      }
+      const tiles = await this.discardAttachments(page);
+      if (left === "" && tiles === 0) return;
+      this.logger?.log({
+        level: "warn",
+        message: "chatgpt.clear incomplete",
+        fields: { composerChars: left?.length ?? -1, tiles },
+      });
+      throw new MiniEdithError(
+        "UPSTREAM_ERROR",
+        "ChatGPT's composer still holds an earlier draft or file that could not be removed, so nothing was sent. " +
+          `Rerun the prompt; if it keeps happening, the ChatGPT page has changed. ${this.daemonLogHint()}`,
+      );
     });
   }
 
   /**
-   * Removes attachment tiles an earlier turn left in the composer.
+   * Clears the composer and builds the error for a turn mini-edith gives up on, saying whether the clear worked.
+   *
+   * Once a submit has been attempted, the page may still act on it after the last look, so the error then
+   * says that the prompt may have been sent, and does not advise a rerun.
+   */
+  private async refusal(page: Page, reason: string, advice: string, attempted = false): Promise<MiniEdithError> {
+    this.logger?.log({ level: "error", message: "chatgpt.submit withheld", fields: { reason } });
+    const cleared = await this.clearComposer(page).then(
+      () => ", and the composer was cleared",
+      () => ", but the composer could not be cleared",
+    );
+    const sent = attempted ? "The prompt may have been sent" : "Nothing was sent";
+    const next = attempted ? "Check ChatGPT before rerunning it." : advice;
+    return new MiniEdithError("UPSTREAM_ERROR", `${reason}. ${sent}${cleared}. ${next} ${this.daemonLogHint()}`);
+  }
+
+  /** Reads what the visible composer holds, or `undefined` when it cannot be read. */
+  private async composerText(composer: Locator): Promise<string | undefined> {
+    return composer.evaluate(readComposerText, undefined, { timeout: composerClickAttemptMs }).catch(() => undefined);
+  }
+
+  /**
+   * Removes attachment tiles an earlier turn left in the composer, and returns how many stay.
    *
    * Measured after an upload that timed out: its tiles stayed in the composer, which keeps them like a
    * draft, and the next prompt would have carried them. Each tile's remove button only takes pointer
    * events while the tile is hovered, so the click is dispatched to it rather than performed at its
    * coordinates, where it would land on the tile and open its preview instead.
    */
-  private async discardAttachments(page: Page): Promise<void> {
-    const remove = page.locator('[data-composer-attachments] button[aria-label^="Remove "]');
+  private async discardAttachments(page: Page): Promise<number> {
+    const remove = page.locator(attachmentTileSelector);
     let removed = 0;
     for (let attempt = 0; attempt < maxDiscardedAttachments; attempt++) {
       if ((await remove.count().catch(() => 0)) === 0) break;
@@ -1988,10 +2127,15 @@ export class ChatGptBrowser {
     if (removed > 0) {
       this.logger?.log({ level: "warn", message: "chatgpt.attach discarded", fields: { tiles: removed } });
     }
+    return remove.count();
   }
 
   /**
-   * Clicks the visible composer, failing with what went wrong rather than Playwright's bare timeout.
+   * Focuses the visible composer, failing with what went wrong rather than Playwright's bare timeout.
+   *
+   * To type it is clicked, as a person would. To clear it is only focused: a long draft grows the composer
+   * until the page's headline covers its centre, and a click then never lands, so a draft of 50,000
+   * characters could not be removed and every later turn failed on it.
    *
    * In short attempts, because a Playwright click resolves its locator once and then waits on that
    * element until it detaches. Measured on Nov 20 2026: choosing Create image swaps the composer, and
@@ -2004,7 +2148,8 @@ export class ChatGptBrowser {
     let failure: unknown;
     for (let attempt = 0; attempt < composerClickAttempts; attempt++) {
       try {
-        await composer.click({ timeout: composerClickAttemptMs });
+        if (step === "clear") await composer.focus({ timeout: composerClickAttemptMs });
+        else await composer.click({ timeout: composerClickAttemptMs });
         return composer;
       } catch (error) {
         failure = error;
@@ -2050,23 +2195,21 @@ export class ChatGptBrowser {
     return `The daemon's log is ${join(this.config.dataRoot, chatgptLogName)}.`;
   }
 
-  private async typePrompt(page: Page, prompt: string): Promise<void> {
+  /**
+   * Puts the prompt into the composer; `submitPrompt` proves the composer holds all of it before it is sent.
+   *
+   * Pasted rather than typed key by key. Typing took 12 ms a character, which let time and focus decide what
+   * arrived: a line of a few thousand characters ran into Playwright's 30 s limit, and whatever was typed
+   * while something else held the focus was lost without an error. A paste presses no Enter, so a line break
+   * cannot send the prompt, and it is the one input ChatGPT sends on exactly as given. Text from
+   * `keyboard.insertText` looks the same in the composer, but one URL in it made the page escape the
+   * prompt's Markdown and code.
+   */
+  private async enterPrompt(page: Page, prompt: string): Promise<void> {
     await measureAction("chatgpt.type", this.logger, async () => {
       const composer = await this.focusComposer(page, "type");
-      // Typed rather than set: the composer is a rich-text editor that builds its value from key events.
-      //
-      // Line by line, because `pressSequentially` cannot carry a newline. Playwright's US layout closure
-      // aliases "\n" and "\r" onto Enter, so `type` presses a real Enter for each one rather than
-      // inserting text, and Enter is what this composer sends on. A prompt of n lines was therefore
-      // submitted as n separate messages, and `captureTurn` resolved on the first — returning an answer
-      // to the first line alone while the rest streamed away unread. Shift+Enter is the soft break the
-      // composer keeps inside one message.
-      const lines = splitPromptLines(prompt);
-      for (const [index, line] of lines.entries()) {
-        if (index > 0) await page.keyboard.press("Shift+Enter");
-        // A blank line contributes no keystrokes; its Shift+Enter above is the whole of it.
-        if (line !== "") await composer.pressSequentially(line, { delay: 12 });
-      }
+      const pieces = splitPromptLines(prompt).join("\n").match(promptPieces) ?? [];
+      await composer.evaluate(pasteIntoComposer, [...pieces], { timeout: composerClickAttemptMs });
     });
   }
 
@@ -2148,7 +2291,7 @@ export class ChatGptBrowser {
    * once the app's own client-side fetch for that conversation resolves, which was measured to take
    * several seconds. The composer is visible throughout, so its presence proves nothing. Waiting for the
    * navigation to settle before reading `page.url()` is therefore load-bearing, not a nicety: checking
-   * immediately after `goto` resolves would let a bogus id pass. This runs before `typePrompt` is
+   * immediately after `goto` resolves would let a bogus id pass. This runs before `enterPrompt` is
    * reachable from `ask`, so a prompt is never sent into a conversation that failed to load.
    */
   async open(conversation?: string): Promise<void> {

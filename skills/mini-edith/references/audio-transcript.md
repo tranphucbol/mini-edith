@@ -36,8 +36,7 @@ python3 "$S" run "<audio>" [--language Spanish] [--context "names, products"] [-
 
 Run it in the background for recordings over about ten minutes and wait for it to finish; it logs progress to
 standard error and prints the work directory. Rough times: preparing takes seconds, Gemini about 30-60 s
-per 20-minute part, and ChatGPT about a minute per 4,000 characters of prompt, because mini-edith types the prompt,
-plus the answer.
+per 20-minute part, and ChatGPT a few seconds to enter the prompt plus the time it takes to answer.
 
 Run the steps one at a time to redo one, for example to summarize again with other instructions:
 

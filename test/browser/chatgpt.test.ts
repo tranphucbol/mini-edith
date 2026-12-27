@@ -15,7 +15,9 @@ import {
   withoutRetrievalIndexing,
   missingAttachments,
   pillPrefixes,
+  composerMismatch,
   promptLoss,
+  readComposerText,
   sentAttachments,
   splitPromptLines,
   stripPillPrefix,
@@ -26,9 +28,10 @@ import {
 } from "@/browser/chatgpt.ts";
 import type { Config } from "@/core/config.ts";
 import type { LogRecord, Logger } from "@/core/debug.ts";
+import { MiniEdithError } from "@/core/errors.ts";
 import type { DirectoryLock } from "@/core/session/lock.ts";
 import { testConfig } from "../cli/harness.ts";
-import { toolMenuText, type ToolMenuOptions } from "./harness.ts";
+import { composerEvaluate, toolMenuText, type ToolMenuOptions } from "./harness.ts";
 
 /**
  * These pin the two faults that only a live run against ChatGPT exposed: a logged-out profile is served a
@@ -489,6 +492,8 @@ interface AskFixture {
   composerActions: string[];
   chosen: { name: string; mimeType: string; text: string }[];
   routes: string[];
+  /** The timeout each click on the send button was given. */
+  sendTimeouts: number[];
 }
 
 function fakeAskContext(options: {
@@ -502,6 +507,12 @@ function fakeAskContext(options: {
   landedUrl?: (requested: string) => string;
   /** An unsent draft already in the composer, as a restart or an interrupted turn leaves behind. */
   draft?: string;
+  /** What the composer keeps of the text it holds after each paste; everything by default. */
+  keeps?: (text: string) => string;
+  /** Whether a select-all and Backspace, counted from 0, leaves the text in place, as a caret in a code block does. */
+  clearFails?: (round: number) => boolean;
+  /** The composer's text cannot be read back once a prompt is in it. */
+  unreadable?: boolean;
   /** How the tools menu and the transcript both offer the tool's label. */
   toolMenu?: ToolMenuOptions;
   /**
@@ -514,8 +525,11 @@ function fakeAskContext(options: {
    * for an ordinary prompt.
    */
   submit?: {
-    /** "missing" models a build whose send button no selector matches: the click times out. */
-    sendButton?: "sends" | "missing";
+    /**
+     * "missing" models a build whose send button no selector matches: the click times out. "waits" does
+     * the same and takes the time the click was given.
+     */
+    sendButton?: "sends" | "missing" | "waits";
     /**
      * Models the `@` mention suggestion measured on Nov 11 2026: it swallows a bare Enter, leaving the
      * prompt in the composer, until Escape releases it. The send button is unaffected.
@@ -523,6 +537,12 @@ function fakeAskContext(options: {
     mentionHoldsEnter?: boolean;
     /** Nothing sends at all, so every submit attempt leaves the prompt sitting in the composer. */
     refuses?: boolean;
+    /** An open mention list that Escape does not close: Enter puts this entry in place of the mention. */
+    enterPicks?: string;
+    /** The entry goes in as a pill, which `innerText` shows and the composer's own text does not. */
+    enterPicksPill?: boolean;
+    /** The first click is taken only after the wait for it has ended. */
+    acceptsLate?: boolean;
   };
   /**
    * How the composer takes files, modelled on the upload measured on Nov 14 2026: per file a
@@ -532,6 +552,10 @@ function fakeAskContext(options: {
   upload?: {
     /** Tiles an interrupted turn left in the composer before this one. */
     leftoverTiles?: string[];
+    /** A tile's remove button does nothing. */
+    stuckTiles?: boolean;
+    /** Tiles the page adds by itself once the prompt is in the composer. */
+    strayTile?: string;
     /** The status `POST /backend-api/files` answers; 200 by default. */
     registerStatus?: number;
     /** The selection starts no upload at all, as one file over chatgpt.com's count does. */
@@ -546,12 +570,14 @@ function fakeAskContext(options: {
   composerActions: string[];
   chosen: { name: string; mimeType: string; text: string }[];
   routes: string[];
+  sendTimeouts: number[];
 } {
   const gotoUrls: string[] = [];
   const locatorCalls: string[] = [];
   const composerActions: string[] = [];
   const chosen: { name: string; mimeType: string; text: string }[] = [];
   const routes: string[] = [];
+  const sendTimeouts: number[] = [];
   const tiles = [...(options.upload?.leftoverTiles ?? [])];
   const pageHandlers = new Map<string, Set<(event: unknown) => void>>();
   const emit = (event: string, value: unknown): void => {
@@ -590,7 +616,8 @@ function fakeAskContext(options: {
     count: async () => tiles.length,
     first: () => ({
       dispatchEvent: async (type: string) => {
-        composerActions.push(`${type}:remove:${tiles.shift()}`);
+        composerActions.push(`${type}:remove:${tiles[0]}`);
+        if (!options.upload?.stuckTiles) tiles.shift();
       },
     }),
     evaluateAll: async <T>(select: (nodes: Element[]) => T) =>
@@ -599,12 +626,27 @@ function fakeAskContext(options: {
   let currentUrl = "https://chatgpt.com/";
   const handlers = new Map<string, (event: unknown) => void>();
   /**
-   * Models the composer the way the real one behaves: typed text appends, Shift+Enter appends a newline
-   * inside the same message, and a bare Enter sends what has accumulated. A bare Enter mid-prompt
-   * therefore truncates here exactly as it does on the live site.
+   * Models the composer the way the real one behaves: pasted text appends, a paste of 10,000 UTF-16 units
+   * or more becomes a file instead, as an ordinary paste does, and a bare Enter sends what has accumulated.
    */
   let composed = options.draft ?? "";
   let sentText: string | undefined;
+  let clearRound = 0;
+  let pill = "";
+  let acceptsLate = false;
+  const evaluate = composerEvaluate({
+    text: () => {
+      if (options.unreadable && composed !== "") throw new Error("locator.evaluate: Timeout 2000ms exceeded.");
+      if (acceptsLate) send();
+      return composed;
+    },
+    paste: (text, plain) => {
+      composerActions.push(`${plain ? "paste" : "paste with links"}:${text}`);
+      if (options.upload?.strayTile !== undefined) tiles.push(options.upload.strayTile);
+      if (text.length >= 10_000) tiles.push("Pasted text.txt");
+      else composed = options.keeps ? options.keeps(composed + text) : composed + text;
+    },
+  });
   /** Whether a select-all is pending, so a following Backspace clears the draft rather than one character. */
   let selectedAll = false;
   /** Whether Escape has released the mention suggestion `submit.mentionHoldsEnter` models. */
@@ -657,16 +699,26 @@ function fakeAskContext(options: {
 
   /** A bare Enter sends whatever has accumulated, unless a mention suggestion is holding it. */
   const pressEnter = (): void => {
+    if (options.submit?.enterPicks !== undefined) {
+      if (options.submit.enterPicksPill) pill = options.submit.enterPicks;
+      composed = composed.replace(/@\w*$/, options.submit.enterPicksPill ? "" : options.submit.enterPicks);
+      return;
+    }
     if (options.submit?.mentionHoldsEnter && !mentionReleased) return;
     send();
   };
 
   const sendLocator = {
     first: () => ({
-      click: async () => {
+      click: async ({ timeout }: { timeout: number }) => {
         composerActions.push("click:send");
-        if (options.submit?.sendButton === "missing") throw new Error("locator.click: Timeout 3000ms exceeded.");
-        send();
+        sendTimeouts.push(timeout);
+        if (options.submit?.sendButton === "missing" || options.submit?.sendButton === "waits") {
+          if (options.submit.sendButton === "waits") await new Promise((resolve) => setTimeout(resolve, timeout));
+          throw new Error("locator.click: Timeout 3000ms exceeded.");
+        }
+        if (options.submit?.acceptsLate) acceptsLate = true;
+        else send();
       },
     }),
   };
@@ -676,23 +728,11 @@ function fakeAskContext(options: {
       click: async () => {
         composerActions.push("click");
       },
-      /**
-       * Faithful to Playwright rather than to intent: `type` presses a real key for any character in its
-       * US layout closure, and that closure aliases "\n" and "\r" onto Enter. Text handed here containing
-       * a newline therefore *sends*, which is the whole of the bug this fake has to be able to reproduce.
-       */
-      pressSequentially: async (text: string) => {
-        composerActions.push(`type:${text}`);
-        const segments = text.replace(/\r\n?/g, "\n").split("\n");
-        for (const [index, segment] of segments.entries()) {
-          if (index > 0) pressEnter();
-          composed += segment;
-        }
-      },
+      evaluate,
       focus: async () => {
         composerActions.push("focus");
       },
-      innerText: async () => composed,
+      innerText: async () => pill + composed,
       waitFor: async () => undefined,
     }),
   };
@@ -740,11 +780,10 @@ function fakeAskContext(options: {
     keyboard: {
       press: async (key: string) => {
         composerActions.push(`key:${key}`);
-        if (key === "Shift+Enter") composed += "\n";
         if (key === "Enter") pressEnter();
         if (key === "Escape") mentionReleased = true;
         if (key === "ControlOrMeta+A") selectedAll = true;
-        if (key === "Backspace" && selectedAll) composed = "";
+        if (key === "Backspace" && selectedAll && !options.clearFails?.(clearRound++)) composed = "";
         if (key !== "ControlOrMeta+A") selectedAll = false;
       },
     },
@@ -790,7 +829,7 @@ function fakeAskContext(options: {
     },
   } as unknown as BrowserContext;
 
-  return { context, gotoUrls, locatorCalls, composerActions, chosen, routes };
+  return { context, gotoUrls, locatorCalls, composerActions, chosen, routes, sendTimeouts };
 }
 
 /**
@@ -902,13 +941,13 @@ describe("chatgpt browser turns", () => {
   });
 
   async function askHarness(options: Parameters<typeof fakeAskContext>[0], logger?: Logger): Promise<AskFixture> {
-    const { context, gotoUrls, locatorCalls, composerActions, chosen, routes } = fakeAskContext(options);
+    const { context, gotoUrls, locatorCalls, composerActions, chosen, routes, sendTimeouts } = fakeAskContext(options);
     const config: Config = { ...testConfig, chatgptProfile: profile };
     const launch: ChatGptContextLauncher = async () => context;
     const browser = new ChatGptBrowser(config, logger, launch, fakeLock());
     await browser.start();
     gotoUrls.length = 0; // clear the navigation `start()` itself performs
-    return { browser, gotoUrls, locatorCalls, composerActions, chosen, routes };
+    return { browser, gotoUrls, locatorCalls, composerActions, chosen, routes, sendTimeouts };
   }
 
   test("open() with no argument targets a fresh thread", async () => {
@@ -960,12 +999,6 @@ describe("chatgpt browser turns", () => {
     expect(turn.conversation).toBe("landed-conversation");
   });
 
-  /**
-   * Playwright's US layout closure aliases "\n" onto Enter, so a multiline prompt typed as it is would
-   * press Enter mid-text and submit each line as its own message. The composer
-   * fake sends on a bare Enter and breaks on Shift+Enter, so a relapse truncates the recorded prompt and
-   * these fail rather than merely reporting a different keystroke count.
-   */
   test("a turn whose request the page cancels after [DONE] still returns the whole stream", async () => {
     const body = 'event: delta\ndata: {"v":"mini-edith ok"}\n\ndata: [DONE]\n\n';
     const fixture = await askHarness({
@@ -977,7 +1010,12 @@ describe("chatgpt browser turns", () => {
     expect(turn.raw).toBe(body);
   });
 
-  test("a multiline prompt is sent as one message, broken by Shift+Enter", async () => {
+  /**
+   * The regression this file exists for: Playwright's US layout closure aliases "\n" onto Enter, so a
+   * multiline prompt used to press Enter mid-text and submit each line as its own message. A paste presses
+   * no key.
+   */
+  test("a multiline prompt is sent as one message, with no key pressed for its line breaks", async () => {
     const prompt = "first line\nsecond line\n\nfourth after a blank";
     const fixture = await askHarness({
       requestBody: (composed) => ({
@@ -991,14 +1029,7 @@ describe("chatgpt browser turns", () => {
     expect(fixture.composerActions.filter((action) => action === "click:send")).toEqual(["click:send"]);
     expect(fixture.composerActions).not.toContain("key:Enter");
     expect(fixture.composerActions.at(-1)).toBe("click:send");
-    // One soft break per newline, blank line included.
-    expect(fixture.composerActions.filter((action) => action === "key:Shift+Enter")).toHaveLength(3);
-    // The blank line contributes a break and no keystrokes.
-    expect(fixture.composerActions.filter((action) => action.startsWith("type:"))).toEqual([
-      "type:first line",
-      "type:second line",
-      "type:fourth after a blank",
-    ]);
+    expect(fixture.composerActions.filter((action) => action.startsWith("paste:"))).toEqual([`paste:${prompt}`]);
   });
 
   test("a CRLF prompt breaks once per line, not twice", async () => {
@@ -1009,22 +1040,21 @@ describe("chatgpt browser turns", () => {
     });
     const turn = await fixture.browser.ask("windows\r\nlines\rtoo", { search: true });
     expect(turn.prompt).toBe("windows\nlines\ntoo");
-    expect(fixture.composerActions.filter((action) => action === "key:Shift+Enter")).toHaveLength(2);
   });
 
-  test("a single-line prompt sends with one send-button click and no soft break", async () => {
+  test("a single-line prompt sends with one send-button click", async () => {
     const fixture = await askHarness({
       requestBody: (composed) => ({ messages: [{ content: { parts: [composed] } }] }),
     });
     // Search off, so the tools-menu clicks stay out of the recorded actions and this is the whole sequence.
     await fixture.browser.ask("one line", { search: false });
     expect(fixture.composerActions).toEqual([
-      // The clear is its own focused step, ahead of any pill; the second click refocuses to type.
-      "click",
+      // The clear is its own focused step, ahead of any pill; the click refocuses to enter the prompt.
+      "focus",
       "key:ControlOrMeta+A",
       "key:Backspace",
       "click",
-      "type:one line",
+      "paste:one line",
       "click:send",
     ]);
   });
@@ -1065,14 +1095,14 @@ describe("chatgpt browser turns", () => {
       { name: "beta.csv", mimeType: "text/csv", text: "codename,year\nBLUE-HERON,2031" },
     ]);
     expect(fixture.composerActions).toEqual([
-      "click",
+      "focus",
       "key:ControlOrMeta+A",
       "key:Backspace",
       "click:role:Add files and more",
       "click:text:Add photos & files@0",
       "files:alpha.md,beta.csv",
       "click",
-      "type:codename and year?",
+      "paste:codename and year?",
       "click:send",
     ]);
     expect(fixture.routes).toEqual(["fetch:*/backend-api/files/process_upload_stream*", "detach"]);
@@ -1095,14 +1125,14 @@ describe("chatgpt browser turns", () => {
     await expect(fixture.browser.ask("codename?", { search: false, files: [alpha] })).rejects.toThrow(
       "ChatGPT refused the upload: POST /backend-api/files answered 413",
     );
-    expect(fixture.composerActions.some((action) => action.startsWith("type:"))).toBe(false);
+    expect(fixture.composerActions.some((action) => action.startsWith("paste:"))).toBe(false);
   });
 
   test("a selection the composer never starts uploading fails rather than sending without it", async () => {
     const fixture = await askHarness({ requestBody: attachedBody, upload: { startsNothing: true } });
 
     await expect(fixture.browser.ask("codename?", { search: false, files: [alpha], timeoutMs: 50 })).rejects.toThrow(
-      "ChatGPT finished uploading 0 of 1 files before the timeout",
+      "ChatGPT finished uploading 0 of 1 files before the timeout. Nothing was sent, and the composer was cleared.",
     );
     expect(fixture.composerActions).not.toContain("click:send");
   });
@@ -1142,7 +1172,7 @@ describe("chatgpt browser turns", () => {
     );
     const turn = await fixture.browser.ask(prompt, { search: false });
     expect(turn.prompt).toBe(prompt);
-    expect(fixture.composerActions.slice(fixture.composerActions.indexOf(`type:${prompt}`) + 1)).toEqual([
+    expect(fixture.composerActions.slice(fixture.composerActions.indexOf(`paste:${prompt}`) + 1)).toEqual([
       "click:send",
       "key:Escape",
       "focus",
@@ -1169,7 +1199,7 @@ describe("chatgpt browser turns", () => {
     );
     await expect(fixture.browser.ask("never sent", { search: false })).rejects.toThrow(submitRefusedMessage);
     // Every method was tried exactly once, in order, and nothing after them.
-    const afterTyping = fixture.composerActions.slice(fixture.composerActions.indexOf("type:never sent") + 1);
+    const afterTyping = fixture.composerActions.slice(fixture.composerActions.indexOf("paste:never sent") + 1);
     expect(afterTyping).toEqual([
       "click:send",
       "key:Escape",
@@ -1193,7 +1223,7 @@ describe("chatgpt browser turns", () => {
       submit: { mentionHoldsEnter: true },
     });
     await fixture.browser.ask("sent @once", { search: false });
-    const afterTyping = fixture.composerActions.slice(fixture.composerActions.indexOf("type:sent @once") + 1);
+    const afterTyping = fixture.composerActions.slice(fixture.composerActions.indexOf("paste:sent @once") + 1);
     expect(afterTyping).toEqual(["click:send"]);
   });
 
@@ -1230,6 +1260,196 @@ describe("chatgpt browser turns", () => {
     expect(pill).toBeGreaterThanOrEqual(0);
     expect(clear).toBeLessThan(pill);
   });
+
+  /** Line breaks, blank lines, Markdown, a code fence, Vietnamese, emoji, and lines a shortcut could take. */
+  const mixedPrompt = [
+    "# Tiêu đề\n\n- một\n- hai\n\n\n1. first",
+    "```ts\nconst a = `x`;\n\tif (a) {\n    b();\n```",
+    "Tiếng Việt có dấu: cà phê sữa đá 👩‍👩‍👧‍👦 🇻🇳",
+    "/slash line\n@mention line\n> quote **bold** https://example.com/a_b?q=1",
+  ].join("\n");
+  const echo = (composed: string): Record<string, unknown> => ({ messages: [{ content: { parts: [composed] } }] });
+
+  /** A turn with the time, a scripted composer, and the failure it ends in. */
+  async function refusedTurn(
+    prompt: string,
+    options: Omit<Parameters<typeof fakeAskContext>[0], "requestBody">,
+    turn: { timeoutMs?: number; files?: (typeof alpha)[] } = {},
+  ): Promise<AskFixture & { failure: MiniEdithError }> {
+    const fixture = await askHarness({ requestBody: attachedBody, ...options });
+    const failure = await fixture.browser.ask(prompt, { search: false, ...turn }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(MiniEdithError);
+    return { ...fixture, failure: failure as MiniEdithError };
+  }
+
+  test("a mixed prompt of 50,000 characters arrives whole, in a new thread and in a follow-up", async () => {
+    const prompt = `${`${mixedPrompt}\n`.repeat(250).slice(0, 45_000)}\n${"x".repeat(5_000)}\n@last`;
+    for (const conversation of [undefined, "thread-1"]) {
+      const fixture = await askHarness({
+        requestBody: (composed) => ({ ...echo(composed), ...(conversation && { conversation_id: conversation }) }),
+      });
+      await fixture.browser.open(conversation);
+      const turn = await fixture.browser.ask(prompt, { search: false, conversation });
+      expect(turn.prompt).toBe(prompt);
+      expect(fixture.composerActions.filter((action) => action === "click:send")).toHaveLength(1);
+    }
+  });
+
+  test("a prompt of nothing but wide characters never reaches the length at which a paste can become a file", async () => {
+    // Each emoji is two UTF-16 units, the most a character takes; one at an odd offset, so a cut by units splits it.
+    const prompt = `a${"\u{1F600}".repeat(9_000)}`;
+    const fixture = await askHarness({ requestBody: attachedBody });
+    const turn = await fixture.browser.ask(prompt, { search: false });
+    expect(turn.prompt).toBe(prompt);
+    expect(turn.files).toEqual([]);
+    const pieces = fixture.composerActions.filter((action) => action.startsWith("paste")).map((a) => a.slice(6));
+    expect(pieces.join("")).toBe(prompt);
+    expect(pieces.every((piece) => piece.isWellFormed())).toBe(true);
+  });
+
+  test("a composer that keeps only part of the prompt is cleared, and nothing is sent", async () => {
+    const records: LogRecord[] = [];
+    // 198 characters short, and ending in words the prompt also holds earlier, which the check of the
+    // outgoing request cannot see as a loss.
+    const refrain = "Answer every question above in plain words and name the source of each answer, please. ";
+    const prompt = `${refrain}\n${"0123456789 ".repeat(400)}\n${refrain.repeat(4)}`;
+    const kept = prompt.length - 198;
+    const fixture = await askHarness(
+      { requestBody: echo, keeps: (text) => text.slice(0, kept) },
+      { log: (record) => records.push(record) },
+    );
+    const failure = await fixture.browser.ask(prompt, { search: false }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(MiniEdithError);
+    expect((failure as MiniEdithError).code).toBe("UPSTREAM_ERROR");
+    expect((failure as Error).message).toContain(
+      `it held ${kept} characters where the prompt has ${prompt.length}, and they first differ on line 3. ` +
+        "Nothing was sent, and the composer was cleared.",
+    );
+    expect(fixture.composerActions).not.toContain("click:send");
+    expect(fixture.composerActions).not.toContain("key:Enter");
+    expect(fixture.composerActions.slice(-3)).toEqual(["focus", "key:ControlOrMeta+A", "key:Backspace"]);
+    // Counts only: a prompt never reaches the log.
+    expect(records.find((record) => record.message === "chatgpt.submit withheld")?.fields).toEqual({
+      reason: `ChatGPT's composer did not take the prompt as given: it held ${kept} characters where the prompt has ${prompt.length}, and they first differ on line 3`,
+    });
+  });
+
+  const cleared = "Nothing was sent, and the composer was cleared.";
+  const refusals: [string, string, Parameters<typeof refusedTurn>[1], Parameters<typeof refusedTurn>[2], string[]][] = [
+    [
+      "its text cannot be read back",
+      "hi",
+      { unreadable: true },
+      {},
+      ["its text could not be read back. Nothing was sent"],
+    ],
+    [
+      "it cannot be cleared afterwards",
+      "hello",
+      { keeps: (text) => text.slice(0, 2), clearFails: (round) => round > 0 },
+      {},
+      ["held 2 characters where the prompt has 5", "Nothing was sent, but the composer could not be cleared."],
+    ],
+    [
+      "it holds a file the prompt has not",
+      "hi",
+      { upload: { strayTile: "old.txt" } },
+      {},
+      ["1 files where the prompt has 0", cleared],
+    ],
+    ["the turn's time has passed", "hi", {}, { timeoutMs: 0 }, ["The turn's timeout passed", cleared, "--timeout"]],
+  ];
+  for (const [name, prompt, options, turn, message] of refusals) {
+    test(`nothing is sent when ${name}`, async () => {
+      const { failure, composerActions } = await refusedTurn(prompt, options, turn);
+      for (const part of message) expect(failure.message).toContain(part);
+      expect(composerActions).not.toContain("click:send");
+      expect(composerActions).not.toContain("key:Enter");
+    });
+  }
+
+  test("a refused prompt also takes its files out of the composer", async () => {
+    const { failure, composerActions } = await refusedTurn(
+      "codename?",
+      { keeps: (text) => text.slice(0, 5) },
+      { files: [alpha] },
+    );
+    expect(failure.message).toContain(cleared);
+    expect(composerActions).toContain("click:remove:alpha.md");
+    expect(composerActions).not.toContain("click:send");
+  });
+
+  /** Said once a submit was attempted: the page may act on it after mini-edith's last look. */
+  const unsure = "The prompt may have been sent, and the composer was cleared. Check ChatGPT before rerunning it.";
+
+  test("a prompt an attempt changed is not tried again", async () => {
+    // Enter picked an entry from the mention list, and the retry used to send what that left.
+    const { failure, composerActions } = await refusedTurn("ask @name", {
+      submit: { sendButton: "missing", enterPicks: "@Canvas" },
+    });
+    expect(failure.message).toContain("they first differ on line 1. " + unsure);
+    expect(failure.message).not.toContain("Nothing was sent");
+    expect(composerActions.filter((action) => action === "click:send")).toHaveLength(1);
+    expect(composerActions).not.toContain("key:ControlOrMeta+Enter");
+  });
+
+  test("a pill an attempt left in the composer is not taken for an accepted prompt", async () => {
+    const { failure, composerActions } = await refusedTurn("@name", {
+      submit: { sendButton: "missing", enterPicks: "Canvas", enterPicksPill: true },
+    });
+    expect(failure.message).toContain("held 0 characters where the prompt has 5");
+    expect(composerActions.filter((action) => action === "click:send")).toHaveLength(1);
+  });
+
+  test("a prompt that starts with the image pill's words is not reported lost", async () => {
+    const prompt = `@Create image tags in HTML: ${"explain each attribute, ".repeat(9)}please`;
+    const fixture = await askHarness({ requestBody: echo });
+    expect((await fixture.browser.ask(prompt, { search: false })).prompt).toBe(prompt);
+  });
+
+  test("a send button that takes the rest of the turn's time is not followed by another attempt", async () => {
+    const { failure, composerActions, sendTimeouts } = await refusedTurn(
+      "hi",
+      { submit: { sendButton: "waits" } },
+      { timeoutMs: 300 },
+    );
+    expect(failure.message).toContain(
+      `The turn's timeout passed without a sign that ChatGPT took the prompt. ${unsure}`,
+    );
+    expect(sendTimeouts).toHaveLength(1);
+    expect(sendTimeouts[0]).toBeLessThanOrEqual(300);
+    expect(composerActions).not.toContain("key:Enter");
+  });
+
+  test("a prompt taken after the wait for it ended is neither sent again nor reported unsent", async () => {
+    const fixture = await askHarness({ requestBody: echo, submit: { acceptsLate: true } });
+    const turn = await fixture.browser.ask("only once", { search: false });
+    expect(turn.prompt).toBe("only once");
+    expect(fixture.composerActions.at(-1)).toBe("click:send");
+  });
+
+  test("a draft one select-all does not remove is cleared again before the prompt is entered", async () => {
+    const fixture = await askHarness({
+      draft: "```\ncode\n```",
+      clearFails: (round) => round === 0,
+      requestBody: echo,
+    });
+    const turn = await fixture.browser.ask("the real question", { search: false });
+    expect(turn.prompt).toBe("the real question");
+  });
+
+  const leftovers: [string, Parameters<typeof refusedTurn>[1]][] = [
+    ["draft", { draft: "leftover ", clearFails: () => true }],
+    ["file", { upload: { leftoverTiles: ["stale.txt"], stuckTiles: true } }],
+  ];
+  for (const [name, options] of leftovers) {
+    test(`an old ${name} that cannot be removed refuses the prompt before it is entered`, async () => {
+      const { failure, composerActions } = await refusedTurn("the real question", options);
+      expect(failure.message).toContain("still holds an earlier draft or file that could not be removed");
+      expect(composerActions.filter((action) => /^paste|^click:send/.test(action))).toEqual([]);
+    });
+  }
 
   test("a prompt that arrived only in part is an error, not an answer", async () => {
     // Models the fragmentation directly: only the first line reaches the body.
@@ -1271,12 +1491,12 @@ describe("chatgpt pill prefix", () => {
    * pill, so the offsets-driven strip alone returns `@Create image a red crane` unchanged.
    */
   test("strips the create-image pill when no offsets are supplied", () => {
-    expect(stripPillPrefix("@Create image a red crane", [])).toBe("a red crane");
+    expect(stripPillPrefix("@Create image a red crane", [], true)).toBe("a red crane");
   });
 
   test("matches the pill literally, so a prompt that merely starts alike is untouched", () => {
-    expect(stripPillPrefix("@Create images of x", [])).toBe("@Create images of x");
-    expect(stripPillPrefix("@Create image", [])).toBe("@Create image");
+    expect(stripPillPrefix("@Create images of x", [], true)).toBe("@Create images of x");
+    expect(stripPillPrefix("@Create image", [], true)).toBe("@Create image");
   });
 
   test("pins the literal list, because a renamed pill fails silently rather than loudly", () => {
@@ -1286,9 +1506,46 @@ describe("chatgpt pill prefix", () => {
   test("does not apply the literal fallback when offsets did the work", () => {
     // Offsets are authoritative when present; running the literal strip as well would cut real text
     // out of a prompt whose pill the offsets had already removed.
-    expect(stripPillPrefix("@Web search @Create image a crane", [{ startIndex: 0, endIndex: 11 }])).toBe(
+    expect(stripPillPrefix("@Web search @Create image a crane", [{ startIndex: 0, endIndex: 11 }], true)).toBe(
       "@Create image a crane",
     );
+  });
+});
+
+describe("chatgpt composer text", () => {
+  /** The nodes `readComposerText` reads, shaped as the ProseMirror composer measured on Dec 26 2026 draws them. */
+  const text = (value: string): Node => ({ nodeType: 3, nodeValue: value, childNodes: [] }) as unknown as Node;
+  const element = (name: string, children: Node[] = [], options: { fixed?: boolean; className?: string } = {}): Node =>
+    ({
+      nodeType: 1,
+      nodeName: name,
+      childNodes: children,
+      getAttribute: (attribute: string) => (attribute === "contenteditable" && options.fixed ? "false" : null),
+      classList: { contains: (value: string) => value === options.className },
+    }) as unknown as Node;
+  const blank = element("P", [element("BR", [], { className: "ProseMirror-trailingBreak" })]);
+
+  test("reads one line per paragraph and a blank line per empty one", () => {
+    const composer = element("DIV", [element("P", [text("a")]), blank, blank, element("P", [text("b")])]);
+    expect(readComposerText(composer)).toBe("a\n\n\nb");
+    expect(readComposerText(element("DIV", [blank]))).toBe("");
+  });
+
+  test("leaves out a tool's pill and a link's icon, and keeps a break inside a paragraph", () => {
+    const pill = element("SPAN", [text("Web search")], { fixed: true });
+    const link = element("SPAN", [element("SPAN", [text("icon")], { fixed: true }), text("https://example.com")]);
+    const composer = element("DIV", [element("P", [pill, text(" see "), link, element("BR"), text("end")])]);
+    expect(readComposerText(composer)).toBe(" see https://example.com\nend");
+    expect(composerMismatch("see https://example.com\r\nend", readComposerText(composer))).toBeUndefined();
+  });
+
+  test("accepts only what the editor changes itself", () => {
+    expect(composerMismatch("a\r\n\r\nb  c", "a\n\nb\u00a0 c")).toBeUndefined();
+    expect(composerMismatch("a\n\nb", "a\nb")).toMatch(/held 3 characters where the prompt has 4.*line 2/);
+    expect(composerMismatch("a\nb", "a\nb\nc")).toMatch(/line 3/);
+    expect(composerMismatch("đá", "đa")).toMatch(/line 1/);
+    expect(composerMismatch("- one", "one")).toMatch(/line 1/);
+    expect(composerMismatch("```\nx\n```", "```\nx\n")).toMatch(/line 3/);
   });
 });
 
@@ -1301,7 +1558,7 @@ describe("chatgpt prompt lines", () => {
     expect(splitPromptLines("a\r\nb\rc")).toEqual(["a", "b", "c"]);
   });
 
-  test("keeps a blank line as an empty segment, so its soft break survives", () => {
+  test("keeps a blank line as an empty segment, so its line break survives", () => {
     expect(splitPromptLines("a\n\nb")).toEqual(["a", "", "b"]);
   });
 
@@ -1317,9 +1574,33 @@ describe("chatgpt prompt lines", () => {
     expect(promptLoss("alpha\n\nbeta", "alpha\nbeta")).toBeUndefined();
   });
 
-  test("truncation at the first newline is reported as a lost tail", () => {
-    expect(promptLoss("alpha\nbeta\ngamma", "alpha")).toMatch(/last line never arrived/);
-  });
+  const losses: [string, string, string, string][] = [
+    ["everything after the first newline", "alpha\nbeta\ngamma", "alpha", "first 5 of its 14"],
+    ["a middle, though the tail arrived", "alpha\nbeta gamma delta\nepsilon", "alpha\nepsilon", "arrived in order"],
+    ["the last letter of a long prompt", `${"word ".repeat(500)}end`, `${"word ".repeat(500)}en`, "2002 of its 2003"],
+    ["a tail without one ASCII letter", "Xin chào\nđộ ở", "Xin chào", "first 7 of its 10"],
+    ["a sentence the prompt also holds earlier", "once more. once more.", "once more.", "first 8 of its 16"],
+  ];
+  for (const [name, requested, recorded, message] of losses) {
+    test(`reports the loss of ${name}`, () => expect(promptLoss(requested, recorded)).toContain(message));
+  }
+
+  const rewrites: [string, string, string][] = [
+    [
+      "text after a linked URL",
+      "Summarize https://example.com/a_b in Vietnamese",
+      "Summarize [https://example.com/a_b](https://example.com/a_b) in Vietnamese",
+    ],
+    [
+      "text after a Markdown link",
+      "See [docs](https://a.com) now",
+      "See \\[docs\\]([https://a.com](https://a.com)) now",
+    ],
+    ["letters written with combining marks", "Tiếng Việt".normalize("NFD"), "Tiếng Việt"],
+  ];
+  for (const [name, requested, recorded] of rewrites) {
+    test(`does not report ${name} as loss`, () => expect(promptLoss(requested, recorded)).toBeUndefined());
+  }
 
   /**
    * Measured against the live site. `- second bullet` came back as `\- second bullet` inside a list the
@@ -1343,10 +1624,6 @@ describe("chatgpt prompt lines", () => {
     const recorded =
       "- GET [https://api.example.com/items/{id}](https://api.example.com/items/{id}) returns v2.1.0.\nGive direct URLs.";
     expect(promptLoss(requested, recorded)).toBeUndefined();
-  });
-
-  test("a middle that fell out is reported even though the tail arrived", () => {
-    expect(promptLoss("alpha\nbeta gamma delta\nepsilon", "alpha\nepsilon")).toMatch(/of its characters arrived/);
   });
 });
 

@@ -9,7 +9,7 @@ import { applyStream, conversationId, messageText, selectAnswer } from "@/servic
 import type { Config } from "@/core/config.ts";
 import type { DirectoryLock } from "@/core/session/lock.ts";
 import { testConfig } from "../cli/harness.ts";
-import { toolMenuText, type ToolMenuOptions } from "./harness.ts";
+import { composerEvaluate, toolMenuText, type ToolMenuOptions } from "./harness.ts";
 
 /**
  * An image turn is the one turn whose stream is not the answer.
@@ -98,6 +98,8 @@ function fakeImageContext(options: {
    * (measured after Create image is chosen), or the hidden one alone.
    */
   composer?: "visible" | "hidden-first" | "none";
+  /** What the composer keeps of a pasted prompt; everything by default. */
+  keeps?: (text: string) => string;
 }): { context: BrowserContext; paths: string[]; waits: number[]; composerActions: string[] } {
   const paths: string[] = [];
   const waits: number[] = [];
@@ -161,10 +163,13 @@ function fakeImageContext(options: {
     click: async () => {
       composerActions.push("click");
     },
-    pressSequentially: async (text: string) => {
-      composerActions.push(`type:${text}`);
-      composed += text;
-    },
+    evaluate: composerEvaluate({
+      text: () => composed,
+      paste: (text) => {
+        composerActions.push(`paste:${text}`);
+        composed += options.keeps ? options.keeps(text) : text;
+      },
+    }),
     focus: async () => {
       composerActions.push("focus");
     },
@@ -183,7 +188,11 @@ function fakeImageContext(options: {
     },
   };
   /** A composer that was on screen for the readiness check and is gone by the time it is clicked. */
-  const vanishedComposer = { ...hiddenComposer, waitFor: async () => undefined };
+  const vanishedComposer = {
+    ...hiddenComposer,
+    focus: async () => hiddenComposer.click(),
+    waitFor: async () => undefined,
+  };
   /**
    * The measured swap: the visible filter's first resolution lands on the outgoing editor, which was
    * still on screen, and a click waits on that element until it times out; a fresh click resolves again.
@@ -352,13 +361,13 @@ describe("chatgpt image turns", () => {
 
     // The clear precedes the pill: a clear afterwards would delete the mention with the draft.
     expect(fixture.composerActions).toEqual([
-      "click",
+      "focus",
       "key:ControlOrMeta+A",
       "key:Backspace",
       'click:[data-testid="composer-plus-btn"]',
       "click:text:Create image@0",
       "click",
-      "type:a crane",
+      "paste:a crane",
       "click:send",
     ]);
   });
@@ -372,7 +381,23 @@ describe("chatgpt image turns", () => {
     expect(turn.fileId).toBe(imageFileId);
     // One attempt landed on the outgoing editor; the next resolved again and found the real one.
     expect(fixture.composerActions.filter((action) => action === "click:hidden")).toHaveLength(1);
-    expect(fixture.composerActions).toContain("type:a crane");
+    expect(fixture.composerActions).toContain("paste:a crane");
+  });
+
+  test("an image prompt the composer kept only in part is not sent", async () => {
+    const fixture = await imageHarness({ requestBody: imageRequest(), keeps: (text) => text.slice(0, 3) });
+    await expect(fixture.browser.askForImage("a crane", { maxBytes: 4_000_000, stream: realStream })).rejects.toThrow(
+      /held 3 characters where the prompt has 7.*Nothing was sent, and the composer was cleared/,
+    );
+    expect(fixture.composerActions).not.toContain("click:send");
+  });
+
+  test("an image prompt whose time has passed is not sent", async () => {
+    const fixture = await imageHarness({ requestBody: imageRequest() });
+    await expect(
+      fixture.browser.askForImage("a crane", { maxBytes: 4_000_000, stream: realStream, timeoutMs: 0 }),
+    ).rejects.toThrow(/timeout passed before the prompt could be sent\. Nothing was sent/);
+    expect(fixture.composerActions).not.toContain("click:send");
   });
 
   test("a composer that is not on screen fails with what happened and where the log is", async () => {
@@ -381,7 +406,7 @@ describe("chatgpt image turns", () => {
 
     await expect(turn).rejects.toThrow(/showed no visible composer to clear within 10s, so the prompt was not sent/);
     await expect(turn).rejects.toThrow(`The daemon's log is ${join(testConfig.dataRoot, "chatgpt.log")}.`);
-    expect(fixture.composerActions).not.toContain("type:a crane");
+    expect(fixture.composerActions).not.toContain("paste:a crane");
   });
 
   test("skips the label the transcript already shows and clicks the menu entry behind it", async () => {

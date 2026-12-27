@@ -68,11 +68,12 @@ serializes `custom_symbol_offsets` as `null` — measured, and unlike the Web se
 proper offsets. The recorded prompt therefore arrives as `@Create image <prompt>`, and a strip
 driven by offsets alone returns it unchanged.
 
-`stripPillPrefix` therefore has a literal-prefix fallback applied only when offsets are absent, matching a leading
-`@Create image ` and nothing else. It is deliberately not a general `/^@[A-Z][a-z ]+ /` rule: a prompt that
-legitimately begins `@Create image` is indistinguishable from a pill under that rule, whereas an exact
-known-pill match is a bounded claim. `promptLoss` then applies unchanged, which matters — without the strip,
-the extra 14 characters inflate `arrived` and mask real prompt loss inside the coverage floor.
+`stripPillPrefix` therefore has a literal-prefix fallback applied only when offsets are absent and the image hint
+is present, matching a leading `@Create image ` and nothing else. It is deliberately not a general
+`/^@[A-Z][a-z ]+ /` rule: a prompt that legitimately begins `@Create image` is indistinguishable from a pill under
+that rule, whereas an exact known-pill match is a bounded claim. `promptLoss` then applies unchanged, which
+matters: without the strip, the extra 14 characters could stand in for lost ones when the prompt is compared with
+what was sent.
 
 ### Serialization and protocol
 

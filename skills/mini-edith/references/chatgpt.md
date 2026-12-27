@@ -77,10 +77,10 @@ and cancels the queue.
 ## Attaching files
 
 `--file <path>` uploads a file with the prompt and repeats for more: at most 20 files, each at most 20 MB
-and 50 MB together, with distinct base names. Use it for any long input, such as a meeting transcript, log
-excerpt, or document: the prompt text is typed character by character, so pasting thousands of characters
-into the prompt takes minutes and can time out, while a file attaches in seconds. Keep the instruction in the
-prompt and the material in the file. mini-edith verifies the turn carried every file and fails with
+and 50 MB together, with distinct base names. Use it for material that is already a file, such as a meeting
+transcript, log excerpt, or document, and keep the instruction in the prompt. Long text can also go in the
+prompt itself: 50,000 characters take a few seconds to enter, and mini-edith sends nothing if the text did not
+arrive whole or `--timeout` has passed. mini-edith verifies the turn carried every file and fails with
 `file <name> was not attached` otherwise; `--json` lists them under `files`. Attached files are sent to
 OpenAI and stored in the account's ChatGPT file library, so the same rule as prompt text applies: never
 attach credentials, secrets, or production output that may contain them.

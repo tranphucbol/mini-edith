@@ -31,7 +31,7 @@ is cleared, so they never ride along on the next prompt.
 
 Uploading fixes long prompts. Typing goes character by character, so a 44,000-character transcript took
 about nine minutes and a line over about 2,000 characters timed out. The same text uploaded as a file
-attaches in about seven seconds.
+attaches in about seven seconds. Decision 025 later replaced typing with pasting.
 
 ## Rationale — measurements
 

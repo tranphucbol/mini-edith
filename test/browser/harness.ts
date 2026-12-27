@@ -51,3 +51,57 @@ export function toolMenuText(
     }),
   });
 }
+
+/**
+ * An `evaluate` for a fake ChatGPT composer that runs the page-side callback for real, against a node drawing
+ * one paragraph per line as the composer measured on Dec 26 2026 does.
+ *
+ * `paste` receives each pasted text and whether Shift was held, which is what makes the page take it as plain
+ * text. The event classes are the few members the callback uses, because Bun has no DOM.
+ */
+export function composerEvaluate(composer: {
+  text: () => string;
+  paste: (text: string, plain: boolean) => void;
+}): <A, R>(run: (node: Node, argument: A) => R, argument: A) => Promise<R> {
+  class FakeEvent {
+    constructor(
+      readonly type: string,
+      init: object,
+    ) {
+      Object.assign(this, init);
+    }
+  }
+  class FakeDataTransfer {
+    private readonly data = new Map<string, string>();
+    setData = (type: string, value: string) => void this.data.set(type, value);
+    getData = (type: string) => this.data.get(type) ?? "";
+  }
+  let plain = false;
+  const node = {
+    get childNodes() {
+      return composer
+        .text()
+        .split("\n")
+        .map((line) => ({ nodeType: 3, nodeValue: line }));
+    },
+    dispatchEvent: (event: { type: string; key?: string; shiftKey?: boolean; clipboardData?: FakeDataTransfer }) => {
+      if (event.key === "Shift") plain = event.shiftKey === true;
+      if (event.type === "paste") composer.paste(event.clipboardData?.getData("text/plain") ?? "", plain);
+      return true;
+    },
+  } as unknown as Node;
+  return async (run, argument) => {
+    const page = globalThis as Record<string, unknown>;
+    const before = {
+      KeyboardEvent: page.KeyboardEvent,
+      ClipboardEvent: page.ClipboardEvent,
+      DataTransfer: page.DataTransfer,
+    };
+    Object.assign(page, { KeyboardEvent: FakeEvent, ClipboardEvent: FakeEvent, DataTransfer: FakeDataTransfer });
+    try {
+      return run(node, argument);
+    } finally {
+      Object.assign(page, before);
+    }
+  };
+}
